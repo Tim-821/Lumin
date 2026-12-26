@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/lumin-core"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Tim <https://github.com/Tim-821>"]
+repository = "https://github.com/Tim-821/Lumin"
+description = "LUMIN (流明) — Local-first, Rust-powered, Apple/Samsung-grade cross-platform photo gallery with pluggable cloud sync."

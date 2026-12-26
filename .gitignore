@@ -1,0 +1,27 @@
+# Rust build artifacts
+/target
+Cargo.lock
+
+# Frontend
+/ui/node_modules
+/ui/dist
+
+# Runtime data & SQLite
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+/data
+/thumbs
+/uploads
+/cloud_cache
+
+# Secrets & env
+.env
+.env.*
+*.pem
+*.key
+
+# OS junk
+.DS_Store
+Thumbs.db
