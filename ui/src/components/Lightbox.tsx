@@ -8,10 +8,14 @@ import {
   Info,
   MapPin,
   MoreVertical,
+  Pause,
+  Play,
   Radio,
   Sliders,
   Smartphone,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { Asset, DeleteScope, DevicePreset } from '../api/types';
@@ -51,8 +55,51 @@ export const Lightbox: React.FC<LightboxProps> = ({
   const [deviceOpen, setDeviceOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [livePlaying, setLivePlaying] = useState(false);
+  const [livePrefsOpen, setLivePrefsOpen] = useState(false);
+  const [livePrefs, setLivePrefs] = useState<{ autoPlay: boolean; loop: boolean; sound: boolean }>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('lumin_live_prefs') || '{}');
+      return {
+        autoPlay: Boolean(saved.autoPlay),
+        loop: saved.loop !== false,
+        sound: Boolean(saved.sound),
+      };
+    } catch {
+      return { autoPlay: false, loop: true, sound: false };
+    }
+  });
+  const [videoPlaying, setVideoPlaying] = useState(true);
+  const [videoMuted, setVideoMuted] = useState(false);
+  const [videoSpeed, setVideoSpeed] = useState<number>(1.0);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pillPressRef = useRef<number | null>(null);
+  const pillLongPressed = useRef(false);
   const touchStartY = useRef<number | null>(null);
   const touchStartX = useRef<number | null>(null);
+
+  const updateLivePref = (patch: Partial<{ autoPlay: boolean; loop: boolean; sound: boolean }>) => {
+    setLivePrefs((prev) => {
+      const next = { ...prev, ...patch };
+      localStorage.setItem('lumin_live_prefs', JSON.stringify(next));
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (asset?.media_type === 'live_photo' && livePrefs.autoPlay) {
+      setLivePlaying(true);
+    } else {
+      setLivePlaying(false);
+    }
+    setLivePrefsOpen(false);
+    setVideoPlaying(true);
+  }, [asset?.id, asset?.media_type, livePrefs.autoPlay]);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.playbackRate = videoSpeed;
+    }
+  }, [videoSpeed, asset?.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -272,11 +319,18 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
         {asset.media_type === 'video' ? (
           <video
+            ref={videoRef}
             src={api.originalUrl(asset.id)}
-            controls
             autoPlay
+            playsInline
+            muted={videoMuted}
             className="lightbox-media"
-            onClick={(e) => e.stopPropagation()}
+            onPlay={() => setVideoPlaying(true)}
+            onPause={() => setVideoPlaying(false)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setImmersive((v) => !v);
+            }}
           />
         ) : (
           <img
@@ -305,15 +359,105 @@ export const Lightbox: React.FC<LightboxProps> = ({
 
       {/* Bottom Floating Controls (strictly hidden when inspector split-screen opens) */}
       <div className="lightbox-bottom-area">
-        {/* Thin floating Live Photo pill centered above filmstrip (never top-left LIVE) */}
+        {/* Thin 34px video control capsule: short-press play/pause, long-press cycle speed */}
+        {asset.media_type === 'video' && (
+          <div className="video-pill">
+            <button
+              className="video-pill-btn"
+              title="短按播放/暂停，长按切换倍速"
+              onPointerDown={() => {
+                pillLongPressed.current = false;
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+                pillPressRef.current = window.setTimeout(() => {
+                  pillLongPressed.current = true;
+                  const speeds = [1.0, 1.5, 2.0, 0.5];
+                  const next = speeds[(speeds.indexOf(videoSpeed) + 1) % speeds.length];
+                  setVideoSpeed(next);
+                }, 420);
+              }}
+              onPointerUp={() => {
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+                if (!pillLongPressed.current && videoRef.current) {
+                  if (videoRef.current.paused) videoRef.current.play().catch(() => {});
+                  else videoRef.current.pause();
+                }
+              }}
+              onPointerCancel={() => {
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+              }}
+            >
+              {videoPlaying ? <Pause size={14} /> : <Play size={14} fill="#fff" />}
+              <span>{videoSpeed.toFixed(1)}x</span>
+            </button>
+            <span className="video-pill-sep" />
+            <button
+              className="video-pill-btn"
+              title={videoMuted ? '取消静音' : '静音'}
+              onClick={() => setVideoMuted((m) => !m)}
+            >
+              {videoMuted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+            </button>
+          </div>
+        )}
+
+        {/* Thin 30px Live Photo pill: short-press play/stop, long-press opens anchored prefs */}
         {asset.media_type === 'live_photo' && (
-          <button
-            className="live-pill"
-            onClick={() => setLivePlaying((v) => !v)}
-          >
-            <Radio size={14} />
-            <span>{livePlaying ? '停止动态' : '查看动态照片'}</span>
-          </button>
+          <div style={{ position: 'relative' }}>
+            <button
+              className="live-pill"
+              onPointerDown={() => {
+                pillLongPressed.current = false;
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+                pillPressRef.current = window.setTimeout(() => {
+                  pillLongPressed.current = true;
+                  setLivePrefsOpen((v) => !v);
+                }, 420);
+              }}
+              onPointerUp={() => {
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+                if (!pillLongPressed.current) {
+                  setLivePlaying((v) => !v);
+                }
+              }}
+              onPointerCancel={() => {
+                if (pillPressRef.current) window.clearTimeout(pillPressRef.current);
+              }}
+            >
+              <Radio size={14} />
+              <span>{livePlaying ? '停止动态' : '查看动态照片'}</span>
+            </button>
+            {livePrefsOpen && (
+              <div
+                className="anchored-pop up"
+                style={{ left: '50%', right: 'auto', transform: 'translateX(-50%)', width: 210, color: 'var(--text)' }}
+              >
+                <div className="search-section-label" style={{ padding: '4px 10px' }}>
+                  动态照片偏好
+                </div>
+                <button
+                  className={`pop-row ${livePrefs.autoPlay ? 'active' : ''}`}
+                  onClick={() => updateLivePref({ autoPlay: !livePrefs.autoPlay })}
+                >
+                  <span>翻页自动播放</span>
+                  <span style={{ fontSize: 11 }}>{livePrefs.autoPlay ? '开' : '关'}</span>
+                </button>
+                <button
+                  className={`pop-row ${livePrefs.loop ? 'active' : ''}`}
+                  onClick={() => updateLivePref({ loop: !livePrefs.loop })}
+                >
+                  <span>循环播放</span>
+                  <span style={{ fontSize: 11 }}>{livePrefs.loop ? '开' : '关'}</span>
+                </button>
+                <button
+                  className={`pop-row ${livePrefs.sound ? 'active' : ''}`}
+                  onClick={() => updateLivePref({ sound: !livePrefs.sound })}
+                >
+                  <span>播放声音</span>
+                  <span style={{ fontSize: 11 }}>{livePrefs.sound ? '开' : '关'}</span>
+                </button>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Centered Filmstrip */}

@@ -9,6 +9,7 @@ import type {
   DeleteScope,
   DevicePreset,
   EditParams,
+  FolderSummary,
   NavSection,
   ScanStatus,
   StorageStats,
@@ -48,6 +49,7 @@ export const App: React.FC = () => {
   const [assets, setAssets] = useState<Asset[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [albums, setAlbums] = useState<Album[]>([]);
+  const [folders, setFolders] = useState<FolderSummary[]>([]);
   const [devices, setDevices] = useState<DevicePreset[]>([]);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [stats, setStats] = useState<StorageStats | null>(null);
@@ -103,15 +105,17 @@ export const App: React.FC = () => {
 
   const loadMeta = useCallback(async () => {
     try {
-      const [s, d, a, st] = await Promise.all([
+      const [s, d, a, fl, st] = await Promise.all([
         api.getSettings(),
         api.listDevices(),
         api.listAlbums(),
+        api.listFolders(),
         api.getStats(),
       ]);
       setSettings(s);
       setDevices(d);
       setAlbums(a);
+      setFolders(fl);
       setStats(st);
     } catch (e) {
       console.error(e);
@@ -360,6 +364,7 @@ export const App: React.FC = () => {
             {nav === 'albums' && !activeAlbum ? (
               <AlbumsView
                 albums={albums}
+                folders={folders}
                 onOpenAlbum={(al) => setActiveAlbum(al)}
                 onCreateAlbum={async (name) => {
                   await api.createAlbum(name);
@@ -369,6 +374,10 @@ export const App: React.FC = () => {
                 onDeleteAlbum={async (id) => {
                   await api.deleteAlbum(id);
                   loadMeta();
+                }}
+                onOpenFolder={(f) => {
+                  setFilter({ search: f.name });
+                  setNav('library');
                 }}
               />
             ) : (
@@ -505,6 +514,23 @@ export const App: React.FC = () => {
           setScanStatus(st);
         }}
         onRefreshCloud={loadCloud}
+        onConnectCloud={async () => {
+          try {
+            const res = await api.connectCloud();
+            showToast(res.message);
+          } catch (e) {
+            showToast((e as Error).message);
+          }
+        }}
+        onDisconnectCloud={async () => {
+          try {
+            const res = await api.disconnectCloud();
+            showToast(res.message);
+            loadCloud();
+          } catch (e) {
+            showToast((e as Error).message);
+          }
+        }}
       />
 
       {toast && <div className="toast-msg">{toast}</div>}

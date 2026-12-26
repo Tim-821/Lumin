@@ -9,6 +9,7 @@ import type {
   DevicePreset,
   DeviceType,
   EditParams,
+  FolderSummary,
   ScanStatus,
   StorageStats,
 } from './types';
@@ -100,6 +101,7 @@ export const api = {
     }),
 
   listAlbums: () => request<Album[]>('/api/albums'),
+  listFolders: () => request<FolderSummary[]>('/api/folders'),
   createAlbum: (name: string, description = '') =>
     request<Album>('/api/albums', {
       method: 'POST',
@@ -138,6 +140,10 @@ export const api = {
   getScanStatus: () => request<ScanStatus>('/api/scan/status'),
 
   getCloudStatus: () => request<CloudStatus>('/api/cloud/status'),
+  connectCloud: () =>
+    request<{ ok: boolean; message: string }>('/api/cloud/connect', { method: 'POST' }),
+  disconnectCloud: () =>
+    request<{ ok: boolean; message: string }>('/api/cloud/disconnect', { method: 'POST' }),
   cloudBackup: (ids: string[]) =>
     request<{ updated: number; errors: string[] }>('/api/cloud/backup', {
       method: 'POST',

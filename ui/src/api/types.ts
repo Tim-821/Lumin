@@ -89,6 +89,13 @@ export interface Album {
   updated_at: string;
 }
 
+export interface FolderSummary {
+  path: string;
+  name: string;
+  count: number;
+  cover_asset_id: string | null;
+}
+
 export type DeviceType = 'phone' | 'camera' | 'computer' | 'tablet' | 'drone' | 'action_cam';
 
 export interface DevicePreset {

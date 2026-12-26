@@ -1,5 +1,6 @@
 use crate::models::{
-    Album, AppSettings, Asset, AssetFilterQuery, DevicePreset, EditParams, StorageStats,
+    Album, AppSettings, Asset, AssetFilterQuery, DevicePreset, EditParams, FolderSummary,
+    StorageStats,
 };
 use chrono::Utc;
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension, Result as SqlResult};
@@ -493,6 +494,42 @@ impl Database {
         let conn = self.conn.lock().unwrap();
         let rows = conn.execute("DELETE FROM assets WHERE id = ?1", params![id])?;
         Ok(rows > 0)
+    }
+
+    pub fn list_folders(&self) -> SqlResult<Vec<FolderSummary>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, file_path FROM assets WHERE is_trashed = 0 ORDER BY taken_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+
+        let mut map: std::collections::BTreeMap<String, FolderSummary> =
+            std::collections::BTreeMap::new();
+        for row in rows {
+            let (id, file_path) = row?;
+            let p = Path::new(&file_path);
+            let Some(parent) = p.parent() else {
+                continue;
+            };
+            let folder_path = parent.to_string_lossy().to_string();
+            let folder_name = parent
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&folder_path)
+                .to_string();
+            let entry = map.entry(folder_path.clone()).or_insert_with(|| FolderSummary {
+                path: folder_path,
+                name: folder_name,
+                count: 0,
+                cover_asset_id: Some(id.clone()),
+            });
+            entry.count += 1;
+        }
+        let mut folders: Vec<FolderSummary> = map.into_values().collect();
+        folders.sort_by(|a, b| b.count.cmp(&a.count));
+        Ok(folders)
     }
 
     pub fn list_albums(&self) -> SqlResult<Vec<Album>> {

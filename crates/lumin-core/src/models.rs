@@ -127,6 +127,14 @@ pub struct Album {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderSummary {
+    pub path: String,
+    pub name: String,
+    pub count: i64,
+    pub cover_asset_id: Option<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateAlbumRequest {
     pub name: String,
@@ -172,11 +180,24 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         let mut scan_folders = Vec::new();
-        if let Some(pic_dir) = dirs::picture_dir() {
-            if pic_dir.exists() {
-                scan_folders.push(pic_dir.to_string_lossy().to_string());
+        if let Ok(raw) = std::env::var("LUMIN_DEFAULT_SCAN_DIR") {
+            for p in raw.split(':').map(str::trim).filter(|s| !s.is_empty()) {
+                if std::path::Path::new(p).exists() {
+                    scan_folders.push(p.to_string());
+                }
             }
         }
+        if scan_folders.is_empty() {
+            if let Some(pic_dir) = dirs::picture_dir() {
+                if pic_dir.exists() {
+                    scan_folders.push(pic_dir.to_string_lossy().to_string());
+                }
+            }
+        }
+        let device_name = std::env::var("LUMIN_DEVICE_NAME")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "本机电脑".to_string());
         Self {
             language: "zh-CN".to_string(),
             theme: "auto".to_string(),
@@ -186,7 +207,7 @@ impl Default for AppSettings {
             auto_backup: false,
             cloud_remote: "gdrive".to_string(),
             cloud_folder: "Lumin".to_string(),
-            device_name: "本机电脑".to_string(),
+            device_name,
             account_name: "本地访客".to_string(),
         }
     }

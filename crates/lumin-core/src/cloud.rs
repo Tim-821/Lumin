@@ -384,6 +384,36 @@ pub fn delete_assets_with_scope(
     BatchActionResponse { updated, errors }
 }
 
+pub fn start_gdrive_connect(remote: &str) -> Result<String, String> {
+    let Some(rclone) = find_rclone() else {
+        return Err("未检测到 rclone，请先安装 rclone（brew install rclone）".to_string());
+    };
+    let clean = remote.trim().trim_end_matches(':');
+    let name = if clean.is_empty() { "gdrive" } else { clean }.to_string();
+    Command::new(&rclone)
+        .args(["config", "create", &name, "drive"])
+        .spawn()
+        .map_err(|e| format!("无法启动 Google 授权：{}", e))?;
+    Ok(format!("已在浏览器发起「{}」Google Drive 授权，完成后点击刷新", name))
+}
+
+pub fn disconnect_remote(remote: &str) -> Result<String, String> {
+    let Some(rclone) = find_rclone() else {
+        return Err("未检测到 rclone".to_string());
+    };
+    let clean = remote.trim().trim_end_matches(':');
+    let name = if clean.is_empty() { "gdrive" } else { clean };
+    let out = Command::new(&rclone)
+        .args(["config", "delete", name])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(format!("已断开云盘「{}」", name))
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
 pub fn ensure_cached_original(asset: &Asset, cache_dir: &Path) -> Option<PathBuf> {
     let local = PathBuf::from(&asset.file_path);
     if local.exists() {

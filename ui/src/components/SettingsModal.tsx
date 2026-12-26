@@ -41,6 +41,8 @@ interface SettingsModalProps {
   scanStatus: ScanStatus | null;
   onTriggerScan: () => Promise<void>;
   onRefreshCloud: () => Promise<void>;
+  onConnectCloud: () => Promise<void>;
+  onDisconnectCloud: () => Promise<void>;
 }
 
 const DEVICE_TYPES: { id: DeviceType; label: string }[] = [
@@ -66,6 +68,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   scanStatus,
   onTriggerScan,
   onRefreshCloud,
+  onConnectCloud,
+  onDisconnectCloud,
 }) => {
   const [tab, setTab] = useState(initialTab);
   const [langExpanded, setLangExpanded] = useState(false);
@@ -315,9 +319,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 620 }}>
                     <Cloud size={16} /> 云端存储（{cloud?.provider || 'Google Drive'}）
                   </span>
-                  <button className="pill-btn" onClick={onRefreshCloud}>
-                    <RefreshCw size={13} /> 刷新
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {cloud?.connected ? (
+                      <button className="pill-btn" onClick={onDisconnectCloud}>
+                        断开连接
+                      </button>
+                    ) : (
+                      <button className="pill-btn primary" onClick={onConnectCloud}>
+                        一键连接 Google Drive
+                      </button>
+                    )}
+                    <button className="pill-btn" onClick={onRefreshCloud}>
+                      <RefreshCw size={13} /> 刷新
+                    </button>
+                  </div>
                 </div>
                 {cloud?.connected && cloud.total_bytes > 0 ? (
                   <>

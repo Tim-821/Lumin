@@ -1,6 +1,56 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
-  <rect width="120" height="120" rx="28" fill="#111114"/>
-  <circle cx="60" cy="60" r="34" stroke="#ffffff" stroke-width="4" stroke-opacity="0.9"/>
-  <circle cx="60" cy="60" r="14" fill="#ffffff"/>
-  <path d="M60 12V24M60 96V108M12 60H24M96 60H108" stroke="#ffffff" stroke-width="4" stroke-linecap="round" stroke-opacity="0.72"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0C10"/>
+      <stop offset="100%" stop-color="#171923"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="26%" cy="22%" r="54%">
+      <stop offset="0%" stop-color="#FFFDF7" stop-opacity="0.95"/>
+      <stop offset="18%" stop-color="#F6F3EA" stop-opacity="0.52"/>
+      <stop offset="52%" stop-color="#B8C4D8" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#0B0C10" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rayCore" x1="66" y1="56" x2="220" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF7" stop-opacity="0.92"/>
+      <stop offset="32%" stop-color="#F5F3EE" stop-opacity="0.48"/>
+      <stop offset="78%" stop-color="#C8D3E3" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#C8D3E3" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="rayWide" x1="62" y1="54" x2="248" y2="206" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.42"/>
+      <stop offset="48%" stop-color="#D2DCEA" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#D2DCEA" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="raySoft" x1="64" y1="58" x2="180" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFDF5" stop-opacity="0.34"/>
+      <stop offset="52%" stop-color="#BCC7DA" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#BCC7DA" stop-opacity="0"/>
+    </linearGradient>
+    <clipPath id="squircle">
+      <rect width="256" height="256" rx="58"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <rect width="256" height="256" fill="url(#bg)"/>
+    <rect width="256" height="256" fill="url(#halo)"/>
+
+    <!-- Three volumetric Tyndall light-beam layers -->
+    <polygon points="62,52 256,118 256,192 66,58" fill="url(#rayWide)"/>
+    <polygon points="64,54 256,174 176,256 62,58" fill="url(#rayCore)"/>
+    <polygon points="62,56 156,256 96,256 60,59" fill="url(#raySoft)"/>
+
+    <!-- Illuminated dust motes inside the beam -->
+    <circle cx="118" cy="112" r="2.6" fill="#FFFDF7" opacity="0.82"/>
+    <circle cx="144" cy="138" r="1.8" fill="#FFFFFF" opacity="0.68"/>
+    <circle cx="172" cy="154" r="3.0" fill="#FFFBF0" opacity="0.52"/>
+    <circle cx="152" cy="178" r="1.6" fill="#E8EEF8" opacity="0.46"/>
+    <circle cx="196" cy="186" r="2.1" fill="#F5F7FC" opacity="0.38"/>
+
+    <!-- Bright pinhole aperture source -->
+    <circle cx="64" cy="56" r="14" fill="#FFFDF7" opacity="0.28"/>
+    <circle cx="64" cy="56" r="6.5" fill="#FFFDF7"/>
+  </g>
+
+  <rect x="1.5" y="1.5" width="253" height="253" rx="56.5" stroke="rgba(255,255,255,0.14)" stroke-width="3"/>
 </svg>

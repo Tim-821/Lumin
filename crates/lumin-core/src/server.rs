@@ -47,6 +47,7 @@ pub fn build_router(state: AppState, ui_dir: PathBuf) -> Router {
         .route("/albums", get(list_albums).post(create_album))
         .route("/albums/{id}", delete(delete_album))
         .route("/albums/{id}/assets", post(update_album_assets))
+        .route("/folders", get(list_folders))
         .route("/devices", get(list_devices).post(create_device))
         .route("/devices/{id}", delete(delete_device))
         .route("/settings", get(get_settings).put(save_settings))
@@ -54,6 +55,8 @@ pub fn build_router(state: AppState, ui_dir: PathBuf) -> Router {
         .route("/scan", post(trigger_scan))
         .route("/scan/status", get(get_scan_status))
         .route("/cloud/status", get(get_cloud_status))
+        .route("/cloud/connect", post(cloud_connect))
+        .route("/cloud/disconnect", post(cloud_disconnect))
         .route("/cloud/backup", post(cloud_backup))
         .route("/cloud/upload-free", post(cloud_upload_free))
         .route("/cloud/recall", post(cloud_recall));
@@ -320,6 +323,16 @@ async fn batch_delete(
     Ok(Json(res))
 }
 
+async fn list_folders(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::models::FolderSummary>>, (StatusCode, String)> {
+    state
+        .db
+        .list_folders()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
 async fn list_albums(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<crate::models::Album>>, (StatusCode, String)> {
@@ -476,6 +489,32 @@ async fn get_cloud_status(
         .await
         .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     Ok(Json(status))
+}
+
+async fn cloud_connect(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let settings = state
+        .db
+        .get_settings()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match cloud::start_gdrive_connect(&settings.cloud_remote) {
+        Ok(msg) => Ok(Json(serde_json::json!({ "ok": true, "message": msg }))),
+        Err(err) => Err((StatusCode::BAD_REQUEST, err)),
+    }
+}
+
+async fn cloud_disconnect(
+    State(state): State<AppState>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let settings = state
+        .db
+        .get_settings()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match cloud::disconnect_remote(&settings.cloud_remote) {
+        Ok(msg) => Ok(Json(serde_json::json!({ "ok": true, "message": msg }))),
+        Err(err) => Err((StatusCode::BAD_REQUEST, err)),
+    }
 }
 
 async fn cloud_backup(

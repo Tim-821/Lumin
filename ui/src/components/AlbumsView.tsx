@@ -1,20 +1,24 @@
 import React, { useState } from 'react';
 import { FolderOpen, Plus, Trash2 } from 'lucide-react';
-import type { Album } from '../api/types';
+import type { Album, FolderSummary } from '../api/types';
 import { api } from '../api/client';
 
 interface AlbumsViewProps {
   albums: Album[];
+  folders: FolderSummary[];
   onOpenAlbum: (album: Album) => void;
   onCreateAlbum: (name: string) => Promise<void>;
   onDeleteAlbum: (id: string) => Promise<void>;
+  onOpenFolder: (folder: FolderSummary) => void;
 }
 
 export const AlbumsView: React.FC<AlbumsViewProps> = ({
   albums,
+  folders,
   onOpenAlbum,
   onCreateAlbum,
   onDeleteAlbum,
+  onOpenFolder,
 }) => {
   const [popOpen, setPopOpen] = useState(false);
   const [newName, setNewName] = useState('');
@@ -60,7 +64,7 @@ export const AlbumsView: React.FC<AlbumsViewProps> = ({
       </div>
 
       {albums.length === 0 ? (
-        <div className="empty-state">
+        <div className="empty-state" style={{ height: '38vh' }}>
           <FolderOpen size={36} style={{ opacity: 0.4 }} />
           <h3>还没有相簿</h3>
           <p>点击右上角「+ 新建相簿」整理你的照片集。</p>
@@ -91,6 +95,34 @@ export const AlbumsView: React.FC<AlbumsViewProps> = ({
             </div>
           ))}
         </div>
+      )}
+
+      {/* Horizontal local folders strip (design parity rule) */}
+      {folders.length > 0 && (
+        <section className="folders-section">
+          <div className="folders-section-title">本地文件夹</div>
+          <div className="folders-strip">
+            {folders.map((f) => (
+              <button
+                key={f.path}
+                className="folder-pill-card"
+                onClick={() => onOpenFolder(f)}
+              >
+                <div className="folder-pill-thumb">
+                  {f.cover_asset_id ? (
+                    <img src={api.thumbUrl(f.cover_asset_id)} alt={f.name} />
+                  ) : (
+                    <FolderOpen size={18} />
+                  )}
+                </div>
+                <div className="folder-pill-meta">
+                  <span className="folder-pill-name">{f.name}</span>
+                  <span className="album-meta">{f.count} 项</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
       )}
     </div>
   );
