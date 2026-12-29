@@ -77,47 +77,21 @@ class _MemoriesViewState extends State<MemoriesView> {
           );
         }
 
+        final px = LuminSpace.pageX(context);
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
-                24,
-                LuminColors.topbarHeight + 20,
-                24,
-                16,
+              padding: EdgeInsets.fromLTRB(
+                px,
+                LuminSpace.pageTop(context),
+                px,
+                36,
               ),
-              sliver: SliverToBoxAdapter(
-                child: Row(
-                  children: [
-                    Text(
-                      '精选',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        color: c.textPrimary,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      '${memories.length}',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500,
-                        color: c.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 36),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 380,
-                  mainAxisSpacing: 20,
-                  crossAxisSpacing: 20,
+                  mainAxisSpacing: 16,
+                  crossAxisSpacing: 16,
                   childAspectRatio: 1.18,
                 ),
                 delegate: SliverChildBuilderDelegate(

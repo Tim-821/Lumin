@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'state/app_state.dart';
@@ -75,6 +78,74 @@ class LuminShell extends StatefulWidget {
 class _LuminShellState extends State<LuminShell> {
   final FocusNode _shellFocusNode = FocusNode();
   final FocusNode _searchFocusNode = FocusNode();
+  final GlobalKey _auditBoundaryKey = GlobalKey();
+  bool _auditStarted = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final auditDir = Platform.environment['LUMIN_AUDIT_DIR'];
+    if (auditDir != null && auditDir.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _runVisualAudit(auditDir));
+    }
+  }
+
+  Future<void> _captureAudit(String dir, String name) async {
+    await WidgetsBinding.instance.endOfFrame;
+    final ctx = _auditBoundaryKey.currentContext;
+    if (ctx == null || !ctx.mounted) return;
+    final boundary = ctx.findRenderObject() as RenderRepaintBoundary?;
+    if (boundary == null) return;
+    final img = await boundary.toImage(pixelRatio: 1.0);
+    final data = await img.toByteData(format: ui.ImageByteFormat.png);
+    img.dispose();
+    if (data == null) return;
+    final file = File('$dir/audit_$name.png');
+    await file.writeAsBytes(data.buffer.asUint8List());
+  }
+
+  Future<void> _runVisualAudit(String dir) async {
+    if (_auditStarted) return;
+    _auditStarted = true;
+    final s = widget.state;
+    Directory(dir).createSync(recursive: true);
+
+    for (var i = 0; i < 40 && (s.loading || s.assets.isEmpty); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await _captureAudit(dir, 'library');
+
+    await s.navigate(LuminNav.memories);
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    await _captureAudit(dir, 'memories');
+
+    await s.navigate(LuminNav.places);
+    await Future<void>.delayed(const Duration(milliseconds: 4500));
+    await _captureAudit(dir, 'places');
+
+    await s.navigate(LuminNav.sharing);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _captureAudit(dir, 'sharing');
+
+    await s.navigate(LuminNav.cloud);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _captureAudit(dir, 'cloud');
+
+    s.openAlbumOverview();
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _captureAudit(dir, 'albums');
+
+    await s.navigate(LuminNav.toolDuplicates);
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    await _captureAudit(dir, 'duplicates');
+
+    s.toggleSettings(true);
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await _captureAudit(dir, 'settings');
+
+    exit(0);
+  }
 
   @override
   void dispose() {
@@ -136,6 +207,46 @@ class _LuminShellState extends State<LuminShell> {
         _searchFocusNode.requestFocus();
         return KeyEventResult.handled;
       }
+      if (key == LogicalKeyboardKey.comma) {
+        s.toggleSettings(true);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit1) {
+        s.navigate(LuminNav.library);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit2) {
+        s.navigate(LuminNav.memories);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit3) {
+        s.navigate(LuminNav.favorites);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit4) {
+        s.navigate(LuminNav.people);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit5) {
+        s.navigate(LuminNav.places);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit6) {
+        s.navigate(LuminNav.sharing);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit7) {
+        s.navigate(LuminNav.cloud);
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit8) {
+        s.openAlbumOverview();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.digit9) {
+        s.navigate(LuminNav.toolDuplicates);
+        return KeyEventResult.handled;
+      }
       if (s.isGridNav) {
         if (key == LogicalKeyboardKey.equal ||
             key == LogicalKeyboardKey.add ||
@@ -185,8 +296,11 @@ class _LuminShellState extends State<LuminShell> {
     final s = widget.state;
     final c = context.lc;
     final toast = s.toastMessage;
+    final isNarrow = MediaQuery.sizeOf(context).width < 720;
 
-    return Focus(
+    return RepaintBoundary(
+      key: _auditBoundaryKey,
+      child: Focus(
       focusNode: _shellFocusNode,
       autofocus: true,
       onKeyEvent: _handleKeyEvent,
@@ -194,41 +308,74 @@ class _LuminShellState extends State<LuminShell> {
         backgroundColor: c.canvas,
         body: Stack(
           children: [
-            Row(
-              children: [
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  width: s.sidebarCollapsed ? 0 : LuminColors.sidebarWidth + 12,
-                  clipBehavior: Clip.hardEdge,
-                  decoration: const BoxDecoration(),
-                  child: s.sidebarCollapsed
-                      ? const SizedBox.shrink()
-                      : OverflowBox(
-                          alignment: Alignment.centerLeft,
-                          minWidth: LuminColors.sidebarWidth + 12,
-                          maxWidth: LuminColors.sidebarWidth + 12,
-                          child: LuminSidebar(state: s),
-                        ),
-                ),
-                Expanded(
-                  child: Stack(
-                    children: [
-                      Positioned.fill(child: _buildActiveView()),
-                      Positioned(
-                        top: 0,
-                        left: 0,
-                        right: 0,
-                        child: LuminTopbar(
-                          state: s,
-                          searchFocusNode: _searchFocusNode,
+            if (isNarrow)
+              Stack(
+                children: [
+                  Positioned.fill(child: _buildActiveView()),
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: LuminTopbar(
+                      state: s,
+                      searchFocusNode: _searchFocusNode,
+                    ),
+                  ),
+                  if (!s.sidebarCollapsed) ...[
+                    Positioned.fill(
+                      child: GestureDetector(
+                        onTap: s.toggleSidebar,
+                        child: ColoredBox(
+                          color: Colors.black.withValues(alpha: 0.35),
                         ),
                       ),
-                    ],
+                    ),
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top,
+                      bottom: MediaQuery.paddingOf(context).bottom,
+                      left: 0,
+                      width: LuminColors.sidebarWidth + 12,
+                      child: LuminSidebar(state: s),
+                    ),
+                  ],
+                ],
+              )
+            else
+              Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOutCubic,
+                    width: s.sidebarCollapsed ? 0 : LuminColors.sidebarWidth + 12,
+                    clipBehavior: Clip.hardEdge,
+                    decoration: const BoxDecoration(),
+                    child: s.sidebarCollapsed
+                        ? const SizedBox.shrink()
+                        : OverflowBox(
+                            alignment: Alignment.centerLeft,
+                            minWidth: LuminColors.sidebarWidth + 12,
+                            maxWidth: LuminColors.sidebarWidth + 12,
+                            child: LuminSidebar(state: s),
+                          ),
                   ),
-                ),
-              ],
-            ),
+                  Expanded(
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: _buildActiveView()),
+                        Positioned(
+                          top: 0,
+                          left: 0,
+                          right: 0,
+                          child: LuminTopbar(
+                            state: s,
+                            searchFocusNode: _searchFocusNode,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             if (s.showCompare) Positioned.fill(child: CompareModal(state: s)),
             if (s.lightboxAssetId != null)
               Positioned.fill(child: LightboxView(state: s)),
@@ -268,6 +415,7 @@ class _LuminShellState extends State<LuminShell> {
           ],
         ),
       ),
+    ),
     );
   }
 }

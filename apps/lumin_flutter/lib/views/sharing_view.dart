@@ -49,79 +49,77 @@ class _SharingViewState extends State<SharingView> {
     final s = widget.state;
     final c = context.lc;
 
+    final px = LuminSpace.pageX(context);
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        28,
-        LuminColors.topbarHeight + 16,
-        28,
+      padding: EdgeInsets.fromLTRB(
+        px,
+        LuminSpace.pageTop(context),
+        px,
         40,
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Text(
-                    '好友',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      color: c.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    '${s.friends.length}',
-                    style: TextStyle(fontSize: 13, color: c.textTertiary),
-                  ),
-                  const Spacer(),
-                  GlassCircleButton(
-                    icon: _showAddFriend ? Icons.close_rounded : Icons.add_rounded,
-                    tooltip: '添加好友',
-                    onTap: () => setState(() => _showAddFriend = !_showAddFriend),
-                  ),
-                ],
-              ),
-              if (_showAddFriend) ...[
-                const SizedBox(height: 12),
-                _buildAddFriendCard(context, s),
-              ],
-              const SizedBox(height: 14),
-              if (s.loading && s.friends.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (s.friends.isEmpty)
-                _emptyCard(context, Icons.person_add_outlined, '暂无好友')
-              else
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: s.friends.length,
-                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                    maxCrossAxisExtent: 260,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 2.6,
-                  ),
-                  itemBuilder: (context, idx) =>
-                      _buildFriendCard(context, s, s.friends[idx]),
+              Text(
+                '好友',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: c.textPrimary,
                 ),
-              const SizedBox(height: 30),
-              Row(
-                children: [
-                  Text(
-                    '共享群组',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      color: c.textPrimary,
-                    ),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '${s.friends.length}',
+                style: TextStyle(fontSize: 13, color: c.textTertiary),
+              ),
+              const Spacer(),
+              GlassCircleButton(
+                icon: _showAddFriend ? Icons.close_rounded : Icons.add_rounded,
+                tooltip: '添加好友',
+                onTap: () => setState(() => _showAddFriend = !_showAddFriend),
+              ),
+            ],
+          ),
+          if (_showAddFriend) ...[
+            const SizedBox(height: 12),
+            _buildAddFriendCard(context, s),
+          ],
+          const SizedBox(height: 12),
+          if (s.loading && s.friends.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (s.friends.isEmpty)
+            _emptyCard(context, Icons.person_add_outlined, '暂无好友')
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: s.friends.length,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 260,
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: 2.6,
+              ),
+              itemBuilder: (context, idx) =>
+                  _buildFriendCard(context, s, s.friends[idx]),
+            ),
+          const SizedBox(height: 28),
+          Row(
+            children: [
+              Text(
+                '群组',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: c.textPrimary,
+                ),
+              ),
                   const SizedBox(width: 8),
                   Text(
                     '${s.shareGroups.length}',
@@ -145,8 +143,6 @@ class _SharingViewState extends State<SharingView> {
               else
                 ...s.shareGroups.map((g) => _buildGroupRow(context, s, g)),
             ],
-          ),
-        ),
       ),
     );
   }

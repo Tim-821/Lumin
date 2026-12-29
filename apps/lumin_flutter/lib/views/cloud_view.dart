@@ -194,13 +194,14 @@ class _CloudViewState extends State<CloudView> {
             filtered.isNotEmpty &&
             filtered.every((a) => selectedIds.contains(a.id));
 
+        final px = LuminSpace.pageX(context);
         return CustomScrollView(
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
-                24,
-                LuminColors.topbarHeight + 20,
-                24,
+              padding: EdgeInsets.fromLTRB(
+                px,
+                LuminSpace.pageTop(context),
+                px,
                 16,
               ),
               sliver: SliverToBoxAdapter(
@@ -235,7 +236,7 @@ class _CloudViewState extends State<CloudView> {
               ),
             ),
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 0, 24, 14),
+              padding: EdgeInsets.fromLTRB(px, 0, px, 14),
               sliver: SliverToBoxAdapter(
                 child: Wrap(
                   spacing: 8,
@@ -334,7 +335,7 @@ class _CloudViewState extends State<CloudView> {
               )
             else
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 88),
+                padding: EdgeInsets.fromLTRB(px, 0, px, 88),
                 sliver: SliverGrid(
                   gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                     maxCrossAxisExtent: 170,

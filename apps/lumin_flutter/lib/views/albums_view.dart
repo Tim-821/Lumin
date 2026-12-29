@@ -132,6 +132,7 @@ class _AlbumsViewState extends State<AlbumsView> {
         final albums = widget.state.albums;
         final folders = widget.state.folders;
 
+        final px = LuminSpace.pageX(context);
         return Stack(
           children: [
             GestureDetector(
@@ -142,58 +143,18 @@ class _AlbumsViewState extends State<AlbumsView> {
               child: CustomScrollView(
                 slivers: [
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      24,
-                      LuminColors.topbarHeight + 20,
-                      24,
-                      16,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: Row(
-                        children: [
-                          Text(
-                            '相簿',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.w700,
-                              color: c.textPrimary,
-                              letterSpacing: -0.3,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Text(
-                            '${albums.length}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w500,
-                              color: c.textSecondary,
-                            ),
-                          ),
-                          const Spacer(),
-                          CompositedTransformTarget(
-                            link: _createBtnLink,
-                            child: GlassCircleButton(
-                              icon: Icons.add_rounded,
-                              iconSize: 18,
-                              size: 34,
-                              active: _showCreatePopover,
-                              tooltip: '新建',
-                              onTap: () => _toggleCreatePopover(),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    padding: EdgeInsets.only(top: LuminSpace.pageTop(context)),
+                    sliver: const SliverToBoxAdapter(child: SizedBox.shrink()),
                   ),
                   if (albums.isEmpty)
                     SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+                      padding: EdgeInsets.symmetric(horizontal: px),
                       sliver: SliverToBoxAdapter(
                         child: Container(
                           padding: const EdgeInsets.symmetric(vertical: 42),
                           decoration: BoxDecoration(
                             color: c.cardBg,
-                            borderRadius: BorderRadius.circular(18),
+                            borderRadius: BorderRadius.circular(LuminRadius.card),
                             border: Border.all(color: c.hairline, width: 0.8),
                           ),
                           child: Column(
@@ -214,19 +175,22 @@ class _AlbumsViewState extends State<AlbumsView> {
                                 ),
                               ),
                               const SizedBox(height: 14),
-                              GestureDetector(
-                                onTap: () => _toggleCreatePopover(true),
-                                child: MouseRegion(
-                                  cursor: SystemMouseCursors.click,
-                                  child: GlassSurface(
-                                    borderRadius: 999,
-                                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                    child: Text(
-                                      '新建',
-                                      style: TextStyle(
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                        color: c.textPrimary,
+                              CompositedTransformTarget(
+                                link: _createBtnLink,
+                                child: GestureDetector(
+                                  onTap: () => _toggleCreatePopover(true),
+                                  child: MouseRegion(
+                                    cursor: SystemMouseCursors.click,
+                                    child: GlassSurface(
+                                      borderRadius: 999,
+                                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                                      child: Text(
+                                        '新建',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.textPrimary,
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -239,12 +203,12 @@ class _AlbumsViewState extends State<AlbumsView> {
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      padding: EdgeInsets.symmetric(horizontal: px),
                       sliver: SliverGrid(
                         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                           maxCrossAxisExtent: 215,
-                          mainAxisSpacing: 18,
-                          crossAxisSpacing: 18,
+                          mainAxisSpacing: 16,
+                          crossAxisSpacing: 16,
                           childAspectRatio: 0.80,
                         ),
                         delegate: SliverChildBuilderDelegate(
@@ -267,7 +231,7 @@ class _AlbumsViewState extends State<AlbumsView> {
                       ),
                     ),
                   SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(24, 30, 24, 12),
+                    padding: EdgeInsets.fromLTRB(px, 28, px, 12),
                     sliver: SliverToBoxAdapter(
                       child: Row(
                         children: [
@@ -275,7 +239,7 @@ class _AlbumsViewState extends State<AlbumsView> {
                             '文件夹',
                             style: TextStyle(
                               fontSize: 16,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                               color: c.textPrimary,
                             ),
                           ),
@@ -294,7 +258,7 @@ class _AlbumsViewState extends State<AlbumsView> {
                   ),
                   if (folders.isEmpty)
                     SliverPadding(
-                      padding: const EdgeInsets.fromLTRB(24, 0, 24, 36),
+                      padding: EdgeInsets.fromLTRB(px, 0, px, 36),
                       sliver: SliverToBoxAdapter(
                         child: Text(
                           '暂无文件夹',
@@ -310,7 +274,7 @@ class _AlbumsViewState extends State<AlbumsView> {
                           height: 92,
                           child: ListView.separated(
                             scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            padding: EdgeInsets.symmetric(horizontal: px),
                             itemCount: folders.length,
                             separatorBuilder: (_, _) => const SizedBox(width: 12),
                             itemBuilder: (context, idx) {

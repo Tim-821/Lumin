@@ -466,7 +466,7 @@ class _PhotoGridViewState extends State<PhotoGridView> {
     }
 
     final hasSelection = s.selectedIds.isNotEmpty;
-    final topPad = LuminColors.topbarHeight + 16;
+    final topPad = LuminSpace.pageTop(context);
     final bottomPad = hasSelection ? 96.0 : 28.0;
     final strip = _buildContextStrip();
 
@@ -475,8 +475,18 @@ class _PhotoGridViewState extends State<PhotoGridView> {
         LayoutBuilder(
           builder: (ctx, constraints) {
             final width = constraints.maxWidth;
-            final targetTile = (340 - s.zoomLevel * 38).toDouble();
-            final cols = math.max(2, math.min(12, ((width - 32) / targetTile).floor()));
+            final px = LuminSpace.pageX(ctx);
+            final gap = LuminSpace.gridGap(ctx);
+            final isCompact = width < 600;
+            final cols = isCompact
+                ? math.max(2, math.min(6, s.zoomLevel))
+                : math.max(
+                    2,
+                    math.min(
+                      12,
+                      ((width - px * 2) / (340 - s.zoomLevel * 38)).floor(),
+                    ),
+                  );
             final aspect = s.squareAspect ? 1.0 : 1.15;
 
             final slivers = <Widget>[
@@ -505,7 +515,7 @@ class _PhotoGridViewState extends State<PhotoGridView> {
                 slivers.add(
                   SliverToBoxAdapter(
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                      padding: EdgeInsets.fromLTRB(px, 16, px, 8),
                       child: Row(
                         children: [
                           MonochromeCheckCircle(
@@ -534,12 +544,12 @@ class _PhotoGridViewState extends State<PhotoGridView> {
                 );
                 slivers.add(
                   SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: EdgeInsets.symmetric(horizontal: px),
                     sliver: SliverGrid(
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: cols,
-                        mainAxisSpacing: 6,
-                        crossAxisSpacing: 6,
+                        mainAxisSpacing: gap,
+                        crossAxisSpacing: gap,
                         childAspectRatio: aspect,
                       ),
                       delegate: SliverChildBuilderDelegate(

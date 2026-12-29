@@ -73,7 +73,8 @@ class AppState extends ChangeNotifier {
   ViewScale viewScale = ViewScale.all;
   int zoomLevel = 3; // 1 (largest) .. 6 (smallest)
   bool squareAspect = true;
-  bool sidebarCollapsed = false;
+  bool sidebarCollapsed = Platform.isAndroid || Platform.isIOS;
+  String? customServerUrl;
 
   String searchQuery = '';
   String? filterDevice;
@@ -216,14 +217,40 @@ class AppState extends ChangeNotifier {
 
   Future<void> init() async {
     _loadUiPrefs();
-    final port = await NativeBridge.ensureBackend();
-    api.baseUrl = 'http://127.0.0.1:$port';
+    if (customServerUrl != null && customServerUrl!.isNotEmpty) {
+      api.baseUrl = customServerUrl!;
+    } else if (Platform.isIOS) {
+      api.baseUrl = 'http://127.0.0.1:2290';
+    } else {
+      final port = await NativeBridge.ensureBackend();
+      api.baseUrl = 'http://127.0.0.1:$port';
+    }
     backendReady = await api.health();
     notifyListeners();
     await Future.wait([
       refreshMeta(),
       loadAssets(),
     ]);
+  }
+
+  Future<void> setCustomServerUrl(String url) async {
+    final clean = url.trim().replaceAll(RegExp(r'/+$'), '');
+    customServerUrl = clean.isEmpty ? null : clean;
+    if (customServerUrl != null) {
+      api.baseUrl = customServerUrl!;
+    } else {
+      final port = await NativeBridge.ensureBackend();
+      api.baseUrl = 'http://127.0.0.1:$port';
+    }
+    _saveUiPrefs();
+    backendReady = await api.health();
+    notifyListeners();
+    if (backendReady) {
+      await Future.wait([refreshMeta(), loadAssets()]);
+      showToast('已连接');
+    } else {
+      showToast('连接失败');
+    }
   }
 
   File? _uiPrefsFile() {
@@ -244,6 +271,7 @@ class AppState extends ChangeNotifier {
       liveAutoPlay = j['live_auto_play'] as bool? ?? liveAutoPlay;
       liveLoop = j['live_loop'] as bool? ?? liveLoop;
       liveSound = j['live_sound'] as bool? ?? liveSound;
+      customServerUrl = j['custom_server_url'] as String?;
       final rawGroups = (j['share_groups'] as List?) ?? const [];
       shareGroups = rawGroups
           .whereType<Map>()
@@ -261,6 +289,7 @@ class AppState extends ChangeNotifier {
         'live_auto_play': liveAutoPlay,
         'live_loop': liveLoop,
         'live_sound': liveSound,
+        'custom_server_url': customServerUrl,
         'share_groups': shareGroups.map((g) => g.toJson()).toList(),
       }));
     } catch (_) {}
@@ -313,6 +342,9 @@ class AppState extends ChangeNotifier {
     activeMemoryId = memoryId;
     selectedIds.clear();
     selectAllMode = false;
+    if (Platform.isAndroid || Platform.isIOS) {
+      sidebarCollapsed = true;
+    }
     notifyListeners();
 
     if (nav == LuminNav.memories) {
@@ -750,6 +782,9 @@ class AppState extends ChangeNotifier {
   void clearSelection() {
     selectedIds.clear();
     selectAllMode = false;
+    if (Platform.isAndroid || Platform.isIOS) {
+      sidebarCollapsed = true;
+    }
     notifyListeners();
   }
 

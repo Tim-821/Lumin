@@ -42,21 +42,17 @@ class _ToolsViewState extends State<ToolsView> {
   }
 
   Widget _pageWrap(BuildContext context, List<Widget> children) {
+    final px = LuminSpace.pageX(context);
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(
-        28,
-        LuminColors.topbarHeight + 16,
-        28,
+      padding: EdgeInsets.fromLTRB(
+        px,
+        LuminSpace.pageTop(context),
+        px,
         40,
       ),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 980),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: children,
-          ),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: children,
       ),
     );
   }
@@ -163,12 +159,8 @@ class _ToolsViewState extends State<ToolsView> {
       Row(
         children: [
           Text(
-            '同步',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: c.textPrimary,
-            ),
+            '${folders.length} 个目录',
+            style: TextStyle(fontSize: 13, color: c.textSecondary),
           ),
           const Spacer(),
           _pillButton(
@@ -362,15 +354,6 @@ class _ToolsViewState extends State<ToolsView> {
     return _pageWrap(context, [
       Row(
         children: [
-          Text(
-            '重复',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: c.textPrimary,
-            ),
-          ),
-          const SizedBox(width: 12),
           Text(
             '${groups.length} 组 · ${formatBytes(reclaimBytes)}',
             style: TextStyle(fontSize: 13, color: c.textSecondary),
@@ -593,9 +576,9 @@ class _ToolsViewState extends State<ToolsView> {
       Row(
         children: [
           Text(
-            '信息',
+            '概览',
             style: TextStyle(
-              fontSize: 24,
+              fontSize: 16,
               fontWeight: FontWeight.w600,
               color: c.textPrimary,
             ),

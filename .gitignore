@@ -24,8 +24,12 @@ Cargo.lock
 
 # Platform build outputs & signing keys
 /platforms/*/build
+apps/lumin_flutter/android/app/src/main/jniLibs/
 *.apk
 *.apk.idsig
+*.dmg
+*.ipa
+*.zip
 *.app
 *.keystore
 

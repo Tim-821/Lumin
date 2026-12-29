@@ -6,9 +6,7 @@ import '../state/app_state.dart';
 import '../theme/lumin_theme.dart';
 import '../widgets/glass_widgets.dart';
 
-enum _PlacesMode { map, list }
-
-enum _TileLayer { standard, dark, grid }
+enum _PlacesTab { map, satellite, grid }
 
 class PlacesView extends StatefulWidget {
   final AppState state;
@@ -25,15 +23,14 @@ class _PlacesViewState extends State<PlacesView> {
   static const double _tileSize = 256.0;
   static const double _clusterCellPx = 68.0;
 
-  _PlacesMode _mode = _PlacesMode.map;
-  _TileLayer _tileLayer = _TileLayer.standard;
+  // Match Web blueprint default: AutoNavi satellite hybrid with Chinese labels
+  _PlacesTab _tab = _PlacesTab.satellite;
 
   double _centerLat = 35.8617;
   double _centerLng = 104.1954;
   double _zoom = 4.0;
   double _scaleStartZoom = 4.0;
   bool _hasUserInteracted = false;
-  bool _initializedLayer = false;
 
   _GeoCluster? _selectedCluster;
   Size _viewportSize = const Size(1000, 700);
@@ -45,15 +42,6 @@ class _PlacesViewState extends State<PlacesView> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _fitToGpsAssetsIfNeeded();
     });
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!_initializedLayer) {
-      _initializedLayer = true;
-      _tileLayer = context.isDark ? _TileLayer.dark : _TileLayer.standard;
-    }
   }
 
   @override
@@ -259,121 +247,116 @@ class _PlacesViewState extends State<PlacesView> {
     return '${lat.abs().toStringAsFixed(2)}°$ns, ${lng.abs().toStringAsFixed(2)}°$ew';
   }
 
-  String _tileUrl(int z, int x, int y) {
-    switch (_tileLayer) {
-      case _TileLayer.standard:
-        return 'https://tile.openstreetmap.org/$z/$x/$y.png';
-      case _TileLayer.dark:
-        return 'https://a.basemaps.cartocdn.com/dark_all/$z/$x/$y.png';
-      case _TileLayer.grid:
+  String _baseTileUrl(int z, int x, int y) {
+    final s = ((x + y).abs() % 4) + 1;
+    switch (_tab) {
+      case _PlacesTab.map:
+        return 'https://webrd0$s.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=$x&y=$y&z=$z';
+      case _PlacesTab.satellite:
+        return 'https://webst0$s.is.autonavi.com/appmaptile?style=6&x=$x&y=$y&z=$z';
+      case _PlacesTab.grid:
         return '';
     }
   }
 
+  String _labelTileUrl(int z, int x, int y) {
+    final s = ((x + y).abs() % 4) + 1;
+    return 'https://webst0$s.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=8&x=$x&y=$y&z=$z';
+  }
+
   @override
   Widget build(BuildContext context) {
+    final topInset = MediaQuery.paddingOf(context).top;
     return AnimatedBuilder(
       animation: widget.state,
       builder: (context, _) {
         final gpsAssets = _gpsAssets;
+        final isMap = _tab != _PlacesTab.grid;
         return Stack(
           children: [
-            if (_mode == _PlacesMode.map)
+            if (isMap)
               _buildMapView(context, gpsAssets)
             else
               _buildListView(context, gpsAssets),
 
-            // Top-right view toggle & layer controls (positioned below floating topbar)
+            // Single centered glass segmented capsule aligned with topbar (matches Web blueprint)
             Positioned(
-              top: LuminColors.topbarHeight + 12,
-              right: 20,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
+              top: topInset + 12,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                ignoring: false,
+                child: Center(
+                  child: GlassSegmentedControl<_PlacesTab>(
+                    height: 36,
+                    value: _tab,
+                    items: const [
+                      (_PlacesTab.map, '地图'),
+                      (_PlacesTab.satellite, '卫星'),
+                      (_PlacesTab.grid, '网格'),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _tab = v;
+                      _selectedCluster = null;
+                    }),
+                  ),
+                ),
+              ),
+            ),
+
+            // Zoom & recenter controls at bottom-right (clear of topbar search circle)
+            if (isMap)
+              Positioned(
+                right: LuminSpace.pageX(context),
+                bottom: 24 + MediaQuery.paddingOf(context).bottom,
+                child: GlassSurface(
+                  width: 36,
+                  borderRadius: 18,
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_mode == _PlacesMode.map) ...[
-                        GlassSegmentedControl<_TileLayer>(
-                          height: 34,
-                          value: _tileLayer,
-                          items: const [
-                            (_TileLayer.standard, '标准'),
-                            (_TileLayer.dark, '暗色'),
-                            (_TileLayer.grid, '网格'),
-                          ],
-                          onChanged: (v) => setState(() => _tileLayer = v),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      GlassSegmentedControl<_PlacesMode>(
-                        height: 34,
-                        value: _mode,
-                        items: const [
-                          (_PlacesMode.map, '地图'),
-                          (_PlacesMode.list, '列表'),
-                        ],
-                        onChanged: (v) => setState(() {
-                          _mode = v;
-                          _selectedCluster = null;
-                        }),
+                      GlassIconButton(
+                        icon: Icons.add_rounded,
+                        size: 28,
+                        iconSize: 17,
+                        tooltip: '放大',
+                        onTap: _zoom < _maxZoom
+                            ? () => _zoomTo(_zoom + 1.0)
+                            : null,
+                      ),
+                      Container(
+                        width: 16,
+                        height: 0.7,
+                        color: context.lc.hairline,
+                      ),
+                      GlassIconButton(
+                        icon: Icons.remove_rounded,
+                        size: 28,
+                        iconSize: 17,
+                        tooltip: '缩小',
+                        onTap: _zoom > _minZoom
+                            ? () => _zoomTo(_zoom - 1.0)
+                            : null,
+                      ),
+                      Container(
+                        width: 16,
+                        height: 0.7,
+                        color: context.lc.hairline,
+                      ),
+                      GlassIconButton(
+                        icon: Icons.my_location_rounded,
+                        size: 28,
+                        iconSize: 15,
+                        tooltip: '居中',
+                        onTap: gpsAssets.isNotEmpty
+                            ? () => _fitToGpsAssetsIfNeeded(force: true)
+                            : null,
                       ),
                     ],
                   ),
-                  if (_mode == _PlacesMode.map) ...[
-                    const SizedBox(height: 10),
-                    GlassSurface(
-                      width: 36,
-                      borderRadius: 18,
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GlassIconButton(
-                            icon: Icons.add_rounded,
-                            size: 28,
-                            iconSize: 17,
-                            tooltip: '放大',
-                            onTap: _zoom < _maxZoom
-                                ? () => _zoomTo(_zoom + 1.0)
-                                : null,
-                          ),
-                          Container(
-                            width: 16,
-                            height: 0.7,
-                            color: context.lc.hairline,
-                          ),
-                          GlassIconButton(
-                            icon: Icons.remove_rounded,
-                            size: 28,
-                            iconSize: 17,
-                            tooltip: '缩小',
-                            onTap: _zoom > _minZoom
-                                ? () => _zoomTo(_zoom - 1.0)
-                                : null,
-                          ),
-                          Container(
-                            width: 16,
-                            height: 0.7,
-                            color: context.lc.hairline,
-                          ),
-                          GlassIconButton(
-                            icon: Icons.my_location_rounded,
-                            size: 28,
-                            iconSize: 15,
-                            tooltip: '居中',
-                            onTap: gpsAssets.isNotEmpty
-                                ? () => _fitToGpsAssetsIfNeeded(force: true)
-                                : null,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
-            ),
           ],
         );
       },
@@ -382,8 +365,7 @@ class _PlacesViewState extends State<PlacesView> {
 
   Widget _buildMapView(BuildContext context, List<Asset> gpsAssets) {
     final c = context.lc;
-    final darkMap = _tileLayer == _TileLayer.dark ||
-        (_tileLayer == _TileLayer.grid && context.isDark);
+    final darkMap = _tab == _PlacesTab.satellite || context.isDark;
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -457,28 +439,44 @@ class _PlacesViewState extends State<PlacesView> {
                     ),
                   ),
 
-                  // Slippy raster tiles (OSM / Carto)
-                  if (_tileLayer != _TileLayer.grid)
-                    for (var ty = minTy; ty <= maxTy; ty++)
-                      for (var tx = minTx; tx <= maxTx; tx++)
-                        Positioned(
-                          key: ValueKey('tile_${_tileLayer.name}_${tileZoom}_${tx}_$ty'),
-                          left: size.width / 2.0 + (tx - centerTileX) * tilePx,
-                          top: size.height / 2.0 + (ty - centerTileY) * tilePx,
-                          width: tilePx + 0.6,
-                          height: tilePx + 0.6,
-                          child: Image.network(
-                            _tileUrl(
-                              tileZoom,
-                              ((tx % tileCount) + tileCount) % tileCount,
-                              ty,
+                  // AutoNavi (高德) raster tiles (base + Chinese road/label overlay for satellite)
+                  for (var ty = minTy; ty <= maxTy; ty++)
+                    for (var tx = minTx; tx <= maxTx; tx++)
+                      Positioned(
+                        key: ValueKey('tile_${_tab.name}_${tileZoom}_${tx}_$ty'),
+                        left: size.width / 2.0 + (tx - centerTileX) * tilePx,
+                        top: size.height / 2.0 + (ty - centerTileY) * tilePx,
+                        width: tilePx + 0.6,
+                        height: tilePx + 0.6,
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            Image.network(
+                              _baseTileUrl(
+                                tileZoom,
+                                ((tx % tileCount) + tileCount) % tileCount,
+                                ty,
+                              ),
+                              fit: BoxFit.fill,
+                              gaplessPlayback: true,
+                              headers: const {'User-Agent': 'Mozilla/5.0'},
+                              errorBuilder: (_, _, _) => const SizedBox.shrink(),
                             ),
-                            fit: BoxFit.fill,
-                            gaplessPlayback: true,
-                            headers: const {'User-Agent': 'LUMIN-Photos/0.3.0'},
-                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                          ),
+                            if (_tab == _PlacesTab.satellite)
+                              Image.network(
+                                _labelTileUrl(
+                                  tileZoom,
+                                  ((tx % tileCount) + tileCount) % tileCount,
+                                  ty,
+                                ),
+                                fit: BoxFit.fill,
+                                gaplessPlayback: true,
+                                headers: const {'User-Agent': 'Mozilla/5.0'},
+                                errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                              ),
+                          ],
                         ),
+                      ),
 
                   // Clustered photo pins
                   for (final cluster in clusters)
@@ -704,53 +702,27 @@ class _PlacesViewState extends State<PlacesView> {
     final entries = groups.entries.toList()
       ..sort((a, b) => b.value.length.compareTo(a.value.length));
 
+    final px = LuminSpace.pageX(context);
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(
-            24,
-            LuminColors.topbarHeight + 20,
-            24,
-            16,
+          padding: EdgeInsets.fromLTRB(
+            px,
+            LuminSpace.pageTop(context),
+            px,
+            32,
           ),
-          sliver: SliverToBoxAdapter(
-            child: Row(
-              children: [
-                Text(
-                  '地点',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: c.textPrimary,
-                    letterSpacing: -0.3,
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  '${entries.length}',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: c.textSecondary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(24, 0, 24, 32),
           sliver: SliverList(
             delegate: SliverChildBuilderDelegate(
               (context, index) {
                 final entry = entries[index];
                 return Padding(
-                  padding: const EdgeInsets.only(bottom: 14),
+                  padding: const EdgeInsets.only(bottom: 12),
                   child: Container(
                     padding: const EdgeInsets.all(14),
                     decoration: BoxDecoration(
                       color: c.cardBg,
-                      borderRadius: BorderRadius.circular(16),
+                      borderRadius: BorderRadius.circular(LuminRadius.card),
                       border: Border.all(color: c.hairline, width: 0.8),
                     ),
                     child: Column(

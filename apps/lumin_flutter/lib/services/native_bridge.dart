@@ -18,8 +18,10 @@ class ExternalAppInfo {
 class NativeBridge {
   static const _ch = MethodChannel('com.tim.lumin/native');
 
+  static bool get _hasNativeBackend => Platform.isMacOS || Platform.isAndroid || Platform.isWindows;
+
   static Future<int> ensureBackend() async {
-    if (!Platform.isMacOS) return 2290;
+    if (!_hasNativeBackend) return 2290;
     try {
       final port = await _ch.invokeMethod<int>('ensureBackend');
       return port ?? 2290;
@@ -38,7 +40,7 @@ class NativeBridge {
   }
 
   static Future<List<String>> pickFiles() async {
-    if (!Platform.isMacOS) return [];
+    if (!Platform.isMacOS && !Platform.isAndroid) return [];
     try {
       final res = await _ch.invokeMethod<List>('pickFiles');
       return res?.map((e) => e.toString()).toList() ?? [];
@@ -91,14 +93,14 @@ class NativeBridge {
   }
 
   static Future<void> revealInFinder(String filePath) async {
-    if (!Platform.isMacOS) return;
+    if (!Platform.isMacOS && !Platform.isWindows) return;
     try {
       await _ch.invokeMethod('revealInFinder', {'filePath': filePath});
     } catch (_) {}
   }
 
   static Future<void> openUrl(String url) async {
-    if (!Platform.isMacOS) return;
+    if (!_hasNativeBackend) return;
     try {
       await _ch.invokeMethod('openUrl', {'url': url});
     } catch (_) {}
@@ -321,19 +323,33 @@ class _NativeVideoViewState extends State<NativeVideoView> {
 
   @override
   Widget build(BuildContext context) {
+    final params = <String, dynamic>{
+      'url': widget.url,
+      'autoPlay': widget.autoPlay,
+      'muted': widget.muted,
+      'loop': widget.loop,
+      'rate': widget.rate,
+    };
+    if (Platform.isAndroid) {
+      return AndroidView(
+        viewType: 'com.tim.lumin/video_player',
+        layoutDirection: TextDirection.ltr,
+        creationParams: params,
+        creationParamsCodec: const StandardMessageCodec(),
+        hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+        onPlatformViewCreated: (int id) {
+          _controller.attach(id);
+          widget.onControllerCreated?.call(_controller);
+        },
+      );
+    }
     if (!Platform.isMacOS) {
       return widget.fallback ?? const SizedBox.shrink();
     }
     return AppKitView(
       viewType: 'com.tim.lumin/video_player',
       layoutDirection: TextDirection.ltr,
-      creationParams: <String, dynamic>{
-        'url': widget.url,
-        'autoPlay': widget.autoPlay,
-        'muted': widget.muted,
-        'loop': widget.loop,
-        'rate': widget.rate,
-      },
+      creationParams: params,
       creationParamsCodec: const StandardMessageCodec(),
       hitTestBehavior: PlatformViewHitTestBehavior.transparent,
       onPlatformViewCreated: (int id) {

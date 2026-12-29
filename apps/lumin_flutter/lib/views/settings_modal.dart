@@ -25,6 +25,7 @@ class _SettingsModalState extends State<SettingsModal> {
 
   late final TextEditingController _cloudRemoteCtrl;
   late final TextEditingController _cloudFolderCtrl;
+  late final TextEditingController _serverUrlCtrl;
 
   bool _saving = false;
   bool _cloudBusy = false;
@@ -56,6 +57,9 @@ class _SettingsModalState extends State<SettingsModal> {
     _cloudFolderCtrl = TextEditingController(
       text: widget.state.settings.cloudFolder,
     );
+    _serverUrlCtrl = TextEditingController(
+      text: widget.state.customServerUrl ?? widget.state.api.baseUrl,
+    );
   }
 
   @override
@@ -63,6 +67,7 @@ class _SettingsModalState extends State<SettingsModal> {
     _deviceNameCtrl.dispose();
     _cloudRemoteCtrl.dispose();
     _cloudFolderCtrl.dispose();
+    _serverUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -927,6 +932,35 @@ class _SettingsModalState extends State<SettingsModal> {
         _SettingsCard(
           c: c,
           children: [
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Row(
+                children: [
+                  Text(
+                    '服务地址',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.textPrimary),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _CompactInput(
+                      c: c,
+                      controller: _serverUrlCtrl,
+                      hint: 'http://192.168.0.110:2290',
+                      onSubmitted: (v) => widget.state.setCustomServerUrl(v),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _ActionPill(
+                    c: c,
+                    icon: Icons.link_rounded,
+                    label: '连接',
+                    primary: true,
+                    onTap: () => widget.state.setCustomServerUrl(_serverUrlCtrl.text),
+                  ),
+                ],
+              ),
+            ),
+            _Divider(c: c),
             _SettingsRow(
               c: c,
               label: '索引总数',

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import '../models/lumin_models.dart';
 import '../state/app_state.dart';
@@ -802,8 +803,11 @@ class _LuminTopbarState extends State<LuminTopbar> {
     final allSelectedSelected =
         s.assets.isNotEmpty && s.selectedIds.length >= s.totalAssets;
 
+    final topInset = MediaQuery.paddingOf(context).top;
+    final compact = LuminSpace.isCompact(context);
+    final px = LuminSpace.pageX(context);
     return Container(
-      height: LuminColors.topbarHeight,
+      height: LuminColors.topbarHeight + topInset,
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -816,12 +820,12 @@ class _LuminTopbarState extends State<LuminTopbar> {
           stops: const [0.0, 0.55, 1.0],
         ),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+      padding: EdgeInsets.fromLTRB(px, topInset + 10, px, 8),
       child: Row(
         children: [
           // Left: traffic light clearance + sidebar toggle (only when collapsed) + back + title
           if (s.sidebarCollapsed) ...[
-            const SizedBox(width: 68),
+            if (Platform.isMacOS) const SizedBox(width: 68),
             GlassCircleButton(
               icon: Icons.view_sidebar_outlined,
               size: 36,
@@ -869,7 +873,7 @@ class _LuminTopbarState extends State<LuminTopbar> {
           const Spacer(),
 
           // Center: zoom + scale segmented control + aspect/filter/upload
-          if (s.isGridNav) ...[
+          if (s.isGridNav && !compact) ...[
             Flexible(
               fit: FlexFit.loose,
               child: FittedBox(

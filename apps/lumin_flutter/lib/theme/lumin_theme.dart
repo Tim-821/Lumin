@@ -166,3 +166,42 @@ extension LuminThemeContext on BuildContext {
   LuminColors get lc => Theme.of(this).extension<LuminColors>() ?? LuminColors.light;
   bool get isDark => Theme.of(this).brightness == Brightness.dark;
 }
+
+class LuminSpace {
+  LuminSpace._();
+
+  static const double xs = 4;
+  static const double sm = 8;
+  static const double md = 12;
+  static const double lg = 16;
+  static const double xl = 20;
+  static const double xxl = 24;
+
+  static const double pageXDesktop = 20;
+  static const double pageXMobile = 12;
+  static const double gridGapDesktop = 8;
+  static const double gridGapMobile = 4;
+
+  static bool isCompact(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < 600;
+
+  static double pageX(BuildContext context) =>
+      isCompact(context) ? pageXMobile : pageXDesktop;
+
+  static double gridGap(BuildContext context) =>
+      isCompact(context) ? gridGapMobile : gridGapDesktop;
+
+  static double pageTop(BuildContext context) =>
+      MediaQuery.paddingOf(context).top + LuminColors.topbarHeight + md;
+}
+
+class LuminRadius {
+  LuminRadius._();
+
+  static const double sm = 8;
+  static const double tile = 10;
+  static const double control = 10;
+  static const double card = 16;
+  static const double sidebar = 18;
+  static const double pill = 999;
+}

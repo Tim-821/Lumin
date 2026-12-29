@@ -425,64 +425,14 @@ class _LuminSidebarState extends State<LuminSidebar> {
                 Row(
                   children: [
                     Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: c.hoverBg,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 26,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  colors: [c.accent, const Color(0xFF5856D6)],
-                                ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                _initialFor(state.settings.accountName),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11.5,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    state.settings.accountName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.textPrimary,
-                                    ),
-                                  ),
-                                  Text(
-                                    state.settings.deviceName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      color: c.textTertiary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          onTap: () => state.toggleSettings(true),
+                          child: _AccountSwitcherPill(
+                            name: state.settings.accountName,
+                            initial: _initialFor(state.settings.accountName),
+                          ),
                         ),
                       ),
                     ),
@@ -506,8 +456,87 @@ class _LuminSidebarState extends State<LuminSidebar> {
 
   String _initialFor(String name) {
     final trimmed = name.trim();
-    if (trimmed.isEmpty) return 'L';
+    if (trimmed.isEmpty) return 'U';
     return trimmed.substring(0, 1).toUpperCase();
+  }
+}
+
+class _AccountSwitcherPill extends StatefulWidget {
+  final String name;
+  final String initial;
+
+  const _AccountSwitcherPill({
+    required this.name,
+    required this.initial,
+  });
+
+  @override
+  State<_AccountSwitcherPill> createState() => _AccountSwitcherPillState();
+}
+
+class _AccountSwitcherPillState extends State<_AccountSwitcherPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.lc;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        height: 36,
+        padding: const EdgeInsets.fromLTRB(5, 4, 8, 4),
+        decoration: BoxDecoration(
+          color: _hovered ? c.hoverBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(LuminRadius.control),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 24,
+              height: 24,
+              decoration: const BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFF007AFF), Color(0xFF5856D6)],
+                ),
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                widget.initial,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  height: 1.0,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                widget.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                  color: c.textPrimary,
+                ),
+              ),
+            ),
+            Icon(
+              Icons.unfold_more_rounded,
+              size: 15,
+              color: c.textTertiary,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
