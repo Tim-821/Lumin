@@ -51,6 +51,10 @@ pub fn get_cloud_status(db: &Database, settings: &AppSettings) -> CloudStatus {
         cloud_only_count: 0,
         trashed_count: 0,
         favorite_count: 0,
+        archived_count: 0,
+        hidden_count: 0,
+        video_count: 0,
+        duplicate_count: 0,
     });
 
     let remote_name = settings.cloud_remote.trim_end_matches(':').to_string();

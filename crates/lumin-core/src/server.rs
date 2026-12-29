@@ -2,19 +2,21 @@ use crate::cloud;
 use crate::db::Database;
 use crate::models::{
     AlbumAssetsRequest, AppSettings, AssetFilterQuery, AssetIdsResponse, AssetListResponse,
-    BatchActionResponse, BatchDeleteRequest, BatchDeviceRequest, BatchFavoriteRequest,
-    BatchIdsRequest, BatchLocationRequest, BatchTrashRequest, CreateAlbumRequest,
-    CreateDeviceRequest, EditParams, ScanStatus,
+    BatchActionResponse, BatchDateRequest, BatchDeleteRequest, BatchDeviceRequest,
+    BatchFavoriteRequest, BatchFlagRequest, BatchIdsRequest, BatchLocationRequest,
+    BatchTrashRequest, CreateAlbumRequest, CreateDeviceRequest, CreateFriendRequest, EditParams,
+    ScanStatus, UpdateFriendRemarkRequest,
 };
 use crate::scanner;
 use axum::{
     body::Body,
     extract::{Multipart, Path as AxumPath, Query, State},
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::{delete, get, post, put},
     Json, Router,
 };
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tower_http::cors::CorsLayer;
@@ -39,7 +41,15 @@ pub fn build_router(state: AppState, ui_dir: PathBuf) -> Router {
         .route("/assets/batch/location", post(batch_location))
         .route("/assets/batch/favorite", post(batch_favorite))
         .route("/assets/batch/trash", post(batch_trash))
+        .route("/assets/batch/archive", post(batch_archive))
+        .route("/assets/batch/hidden", post(batch_hidden))
+        .route("/assets/batch/date", post(batch_date))
+        .route("/assets/empty-trash", post(empty_trash))
         .route("/assets/delete", post(batch_delete))
+        .route("/duplicates", get(list_duplicates))
+        .route("/memories", get(list_memories))
+        .route("/friends", get(list_friends).post(create_friend))
+        .route("/friends/{id}", put(update_friend_remark).delete(delete_friend))
         .route("/assets/{id}", get(get_asset))
         .route("/assets/{id}/thumb", get(get_thumb))
         .route("/assets/{id}/original", get(get_original))
@@ -149,6 +159,7 @@ async fn get_thumb(
 async fn get_original(
     State(state): State<AppState>,
     AxumPath(id): AxumPath<String>,
+    headers: HeaderMap,
 ) -> Response {
     let Ok(Some(asset)) = state.db.get_asset(&id) else {
         return StatusCode::NOT_FOUND.into_response();
@@ -165,10 +176,60 @@ async fn get_original(
         return StatusCode::NOT_FOUND.into_response();
     };
 
+    let Ok(mut file) = tokio::fs::File::open(&path).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let total_len = meta.len();
+
+    if let Some(range_hdr) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        if let Some(spec) = range_hdr.strip_prefix("bytes=") {
+            let mut parts = spec.split('-');
+            let start = parts
+                .next()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(0);
+            let end_opt = parts
+                .next()
+                .and_then(|s| if s.trim().is_empty() { None } else { s.trim().parse::<u64>().ok() });
+            if start < total_len {
+                let end = end_opt.unwrap_or(total_len - 1).min(total_len - 1);
+                let chunk_len = end - start + 1;
+                if file.seek(std::io::SeekFrom::Start(start)).await.is_ok() {
+                    let mut buf = vec![0u8; chunk_len as usize];
+                    if file.read_exact(&mut buf).await.is_ok() {
+                        return Response::builder()
+                            .status(StatusCode::PARTIAL_CONTENT)
+                            .header(header::CONTENT_TYPE, asset.mime_type)
+                            .header(header::ACCEPT_RANGES, "bytes")
+                            .header(
+                                header::CONTENT_RANGE,
+                                format!("bytes {}-{}/{}", start, end, total_len),
+                            )
+                            .header(header::CONTENT_LENGTH, chunk_len.to_string())
+                            .header(header::CACHE_CONTROL, "public, max-age=3600")
+                            .body(Body::from(buf))
+                            .unwrap();
+                    }
+                }
+            } else {
+                return Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{}", total_len))
+                    .body(Body::empty())
+                    .unwrap();
+            }
+        }
+    }
+
     match tokio::fs::read(&path).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, asset.mime_type)
+            .header(header::ACCEPT_RANGES, "bytes")
+            .header(header::CONTENT_LENGTH, total_len.to_string())
             .header(header::CACHE_CONTROL, "public, max-age=3600")
             .body(Body::from(bytes))
             .unwrap(),
@@ -307,6 +368,145 @@ async fn batch_trash(
         updated,
         errors: vec![],
     }))
+}
+
+async fn batch_archive(
+    State(state): State<AppState>,
+    Json(req): Json<BatchFlagRequest>,
+) -> Result<Json<BatchActionResponse>, (StatusCode, String)> {
+    let updated = state
+        .db
+        .batch_set_archived(&req.ids, req.value)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(BatchActionResponse {
+        updated,
+        errors: vec![],
+    }))
+}
+
+async fn batch_hidden(
+    State(state): State<AppState>,
+    Json(req): Json<BatchFlagRequest>,
+) -> Result<Json<BatchActionResponse>, (StatusCode, String)> {
+    let updated = state
+        .db
+        .batch_set_hidden(&req.ids, req.value)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(BatchActionResponse {
+        updated,
+        errors: vec![],
+    }))
+}
+
+async fn batch_date(
+    State(state): State<AppState>,
+    Json(req): Json<BatchDateRequest>,
+) -> Result<Json<BatchActionResponse>, (StatusCode, String)> {
+    if req.taken_at.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Date is required".to_string()));
+    }
+    let updated = state
+        .db
+        .batch_set_date(&req.ids, &req.taken_at)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(BatchActionResponse {
+        updated,
+        errors: vec![],
+    }))
+}
+
+async fn empty_trash(
+    State(state): State<AppState>,
+) -> Result<Json<BatchActionResponse>, (StatusCode, String)> {
+    let ids = state
+        .db
+        .list_trashed_ids()
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if ids.is_empty() {
+        return Ok(Json(BatchActionResponse {
+            updated: 0,
+            errors: vec![],
+        }));
+    }
+    let db = state.db.clone();
+    let thumbs = state.thumbs_dir.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        cloud::delete_assets_with_scope(&db, &thumbs, &ids, "all")
+    })
+    .await
+    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(res))
+}
+
+async fn list_duplicates(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::models::DuplicateGroup>>, (StatusCode, String)> {
+    state
+        .db
+        .list_duplicates()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn list_memories(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::models::MemoryCollection>>, (StatusCode, String)> {
+    state
+        .db
+        .list_memories()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn list_friends(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<crate::models::Friend>>, (StatusCode, String)> {
+    state
+        .db
+        .list_friends()
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn create_friend(
+    State(state): State<AppState>,
+    Json(req): Json<CreateFriendRequest>,
+) -> Result<Json<crate::models::Friend>, (StatusCode, String)> {
+    if req.name.trim().is_empty() {
+        return Err((StatusCode::BAD_REQUEST, "Friend name is required".to_string()));
+    }
+    state
+        .db
+        .create_friend(&req.name, &req.handle, req.remark.as_deref())
+        .map(Json)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
+}
+
+async fn update_friend_remark(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+    Json(req): Json<UpdateFriendRemarkRequest>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    let ok = state
+        .db
+        .update_friend_remark(&id, req.remark.as_deref())
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    if ok {
+        Ok(Json(serde_json::json!({ "ok": true })))
+    } else {
+        Err((StatusCode::NOT_FOUND, "Friend not found".to_string()))
+    }
+}
+
+async fn delete_friend(
+    State(state): State<AppState>,
+    AxumPath(id): AxumPath<String>,
+) -> Result<Json<serde_json::Value>, (StatusCode, String)> {
+    state
+        .db
+        .delete_friend(&id)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    Ok(Json(serde_json::json!({ "ok": true })))
 }
 
 async fn batch_delete(
@@ -680,5 +880,60 @@ mod tests {
         cloud::delete_assets_with_scope(&db, &thumbs, &[a3.id.clone()], "all");
         assert!(!p3.exists());
         assert!(db.get_asset(&a3.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn v03_flags_friends_memories_and_stats() {
+        let db = Database::open_in_memory().unwrap();
+        let tmp = tempdir().unwrap();
+        let thumbs = tmp.path().join("thumbs");
+
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let p = tmp.path().join(format!("m_{}.png", i));
+            RgbImage::from_pixel(24, 24, Rgb([i as u8 * 50, 100, 150]))
+                .save(&p)
+                .unwrap();
+            let a = scanner::import_single_file(&p, &thumbs, &db)
+                .unwrap()
+                .unwrap();
+            ids.push(a.id);
+        }
+
+        db.batch_set_archived(&[ids[0].clone()], true).unwrap();
+        db.batch_set_hidden(&[ids[1].clone()], true).unwrap();
+        db.batch_set_date(&[ids[2].clone()], "2025-05-01T12:00:00Z")
+            .unwrap();
+
+        let main_ids = db.list_all_asset_ids(&AssetFilterQuery::default()).unwrap();
+        assert_eq!(main_ids, vec![ids[2].clone()]);
+
+        let arch = db
+            .list_all_asset_ids(&AssetFilterQuery {
+                archived: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(arch, vec![ids[0].clone()]);
+
+        let hid = db
+            .list_all_asset_ids(&AssetFilterQuery {
+                hidden: Some(true),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!(hid, vec![ids[1].clone()]);
+
+        let f = db.create_friend("小明", "@ming", Some("大学")).unwrap();
+        assert_eq!(db.list_friends().unwrap().len(), 1);
+        assert!(db.update_friend_remark(&f.id, Some("发小")).unwrap());
+        assert_eq!(db.list_friends().unwrap()[0].remark.as_deref(), Some("发小"));
+        assert!(db.delete_friend(&f.id).unwrap());
+
+        let stats = db.storage_stats().unwrap();
+        assert_eq!(stats.archived_count, 1);
+        assert_eq!(stats.hidden_count, 1);
+        assert_eq!(stats.local_asset_count, 3);
+        assert!(db.count_total_assets().unwrap() == 3);
     }
 }

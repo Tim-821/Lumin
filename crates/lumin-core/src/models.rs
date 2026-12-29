@@ -28,6 +28,16 @@ pub struct EditParams {
     pub flip_v: bool,
     #[serde(default = "default_crop_aspect")]
     pub crop_aspect: String,
+    #[serde(default)]
+    pub tilt_deg: f64,
+    #[serde(default)]
+    pub vignette: f64,
+    #[serde(default)]
+    pub grain: f64,
+    #[serde(default)]
+    pub fade: f64,
+    #[serde(default)]
+    pub markup: Option<String>,
 }
 
 fn default_filter() -> String {
@@ -54,6 +64,11 @@ impl Default for EditParams {
             flip_h: false,
             flip_v: false,
             crop_aspect: default_crop_aspect(),
+            tilt_deg: 0.0,
+            vignette: 0.0,
+            grain: 0.0,
+            fade: 0.0,
+            markup: None,
         }
     }
 }
@@ -85,6 +100,12 @@ pub struct Asset {
     pub location_name: Option<String>,
     pub is_favorite: bool,
     pub is_trashed: bool,
+    #[serde(default)]
+    pub is_archived: bool,
+    #[serde(default)]
+    pub is_hidden: bool,
+    #[serde(default)]
+    pub smart_category: Option<String>,
     pub cloud_status: String,
     pub cloud_path: Option<String>,
     pub edit_params: Option<EditParams>,
@@ -106,12 +127,18 @@ pub struct AssetIdsResponse {
 pub struct AssetFilterQuery {
     pub search: Option<String>,
     pub media_type: Option<String>,
+    pub smart_category: Option<String>,
     pub device_tag: Option<String>,
     pub cloud_status: Option<String>,
     pub favorite_only: Option<bool>,
     pub trashed: Option<bool>,
+    pub archived: Option<bool>,
+    pub hidden: Option<bool>,
     pub has_gps: Option<bool>,
     pub album_id: Option<String>,
+    pub folder_path: Option<String>,
+    pub min_size_bytes: Option<i64>,
+    pub sort_by: Option<String>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }
@@ -164,6 +191,47 @@ pub struct CreateDeviceRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DuplicateGroup {
+    pub key: String,
+    pub size_bytes: i64,
+    pub count: usize,
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemoryCollection {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub cover_id: String,
+    pub asset_ids: Vec<String>,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Friend {
+    pub id: String,
+    pub name: String,
+    pub remark: Option<String>,
+    pub handle: String,
+    pub avatar_color: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateFriendRequest {
+    pub name: String,
+    pub handle: String,
+    #[serde(default)]
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpdateFriendRemarkRequest {
+    pub remark: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub language: String,
     pub theme: String,
@@ -175,25 +243,53 @@ pub struct AppSettings {
     pub cloud_folder: String,
     pub device_name: String,
     pub account_name: String,
+    #[serde(default)]
+    pub hidden_pin: Option<String>,
+}
+
+/// Auto-discover Immich library folders and ~/Pictures on desktop platforms.
+pub fn discover_default_scan_folders() -> Vec<String> {
+    let mut folders = Vec::new();
+    if let Ok(raw) = std::env::var("LUMIN_DEFAULT_SCAN_DIR") {
+        for p in raw.split(':').map(str::trim).filter(|s| !s.is_empty()) {
+            if std::path::Path::new(p).exists() && !folders.contains(&p.to_string()) {
+                folders.push(p.to_string());
+            }
+        }
+        if !folders.is_empty() {
+            return folders;
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
+    {
+        if let Some(home) = dirs::home_dir() {
+            for rel in ["immich/library/library", "immich/library/upload"] {
+                let candidate = home.join(rel);
+                if candidate.exists() {
+                    let s = candidate.to_string_lossy().to_string();
+                    if !folders.contains(&s) {
+                        folders.push(s);
+                    }
+                }
+            }
+        }
+        if let Some(pic_dir) = dirs::picture_dir() {
+            if pic_dir.exists() {
+                let s = pic_dir.to_string_lossy().to_string();
+                if !folders.contains(&s) {
+                    folders.push(s);
+                }
+            }
+        }
+    }
+
+    folders
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
-        let mut scan_folders = Vec::new();
-        if let Ok(raw) = std::env::var("LUMIN_DEFAULT_SCAN_DIR") {
-            for p in raw.split(':').map(str::trim).filter(|s| !s.is_empty()) {
-                if std::path::Path::new(p).exists() {
-                    scan_folders.push(p.to_string());
-                }
-            }
-        }
-        if scan_folders.is_empty() {
-            if let Some(pic_dir) = dirs::picture_dir() {
-                if pic_dir.exists() {
-                    scan_folders.push(pic_dir.to_string_lossy().to_string());
-                }
-            }
-        }
+        let scan_folders = discover_default_scan_folders();
         let device_name = std::env::var("LUMIN_DEVICE_NAME")
             .ok()
             .filter(|s| !s.trim().is_empty())
@@ -209,6 +305,7 @@ impl Default for AppSettings {
             cloud_folder: "Lumin".to_string(),
             device_name,
             account_name: "本地访客".to_string(),
+            hidden_pin: None,
         }
     }
 }
@@ -222,6 +319,10 @@ pub struct StorageStats {
     pub cloud_only_count: i64,
     pub trashed_count: i64,
     pub favorite_count: i64,
+    pub archived_count: i64,
+    pub hidden_count: i64,
+    pub video_count: i64,
+    pub duplicate_count: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -287,6 +388,18 @@ pub struct BatchFavoriteRequest {
 pub struct BatchTrashRequest {
     pub ids: Vec<String>,
     pub is_trashed: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchFlagRequest {
+    pub ids: Vec<String>,
+    pub value: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct BatchDateRequest {
+    pub ids: Vec<String>,
+    pub taken_at: String,
 }
 
 #[derive(Debug, Clone, Serialize)]

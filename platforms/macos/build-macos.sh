@@ -2,88 +2,90 @@
 set -euo pipefail
 
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LUMIN_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+FLUTTER_DIR="$LUMIN_ROOT/apps/lumin_flutter"
 BUILD_DIR="$SCRIPT_DIR/build"
 APP_NAME="流明.app"
 APP_BUNDLE="$BUILD_DIR/$APP_NAME"
 CONTENTS="$APP_BUNDLE/Contents"
-MACOS_DIR="$CONTENTS/MacOS"
 RES_DIR="$CONTENTS/Resources"
+PLIST="$CONTENTS/Info.plist"
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
+ICNS_PATH="$BUILD_DIR/AppIcon.icns"
 
-echo "[1/5] Building frontend UI (ui/dist)..."
-(cd "$LUMIN_ROOT/ui" && npm run build)
+plist_set_string() {
+  local key="$1"
+  local val="$2"
+  if /usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :$key $val" "$PLIST"
+  else
+    /usr/libexec/PlistBuddy -c "Add :$key string $val" "$PLIST"
+  fi
+}
 
-echo "[2/5] Building Rust release binary (lumin)..."
+echo "[1/5] Building Rust release binary (lumin)..."
 (cd "$LUMIN_ROOT" && cargo build --release)
+
+RUST_BIN="$LUMIN_ROOT/target/release/lumin"
+if [[ ! -x "$RUST_BIN" ]]; then
+  echo "ERROR: Expected Rust release binary at $RUST_BIN" >&2
+  exit 1
+fi
+
+echo "[2/5] Building Flutter macOS Release (apps/lumin_flutter)..."
+(
+  cd "$FLUTTER_DIR"
+  flutter pub get --offline
+  flutter build macos --release
+)
+
+RELEASE_PRODUCTS="$FLUTTER_DIR/build/macos/Build/Products/Release"
+if [[ -d "$RELEASE_PRODUCTS/lumin_flutter.app" ]]; then
+  FLUTTER_APP="$RELEASE_PRODUCTS/lumin_flutter.app"
+elif [[ -d "$RELEASE_PRODUCTS/$APP_NAME" ]]; then
+  FLUTTER_APP="$RELEASE_PRODUCTS/$APP_NAME"
+else
+  echo "ERROR: Built Flutter app not found in $RELEASE_PRODUCTS" >&2
+  exit 1
+fi
 
 echo "[3/5] Rendering Tyndall-effect AppIcon.icns..."
 rm -rf "$BUILD_DIR"
-mkdir -p "$MACOS_DIR" "$RES_DIR/ui" "$ICONSET_DIR"
+mkdir -p "$BUILD_DIR" "$ICONSET_DIR"
 /usr/bin/swift "$SCRIPT_DIR/make-icon.swift" "$ICONSET_DIR"
-/usr/bin/iconutil -c icns "$ICONSET_DIR" -o "$RES_DIR/AppIcon.icns"
+/usr/bin/iconutil -c icns "$ICONSET_DIR" -o "$ICNS_PATH"
 rm -rf "$ICONSET_DIR"
 
-echo "[4/5] Compiling LuminDesktop.swift..."
-/usr/bin/swiftc -O -parse-as-library \
-  -framework AppKit \
-  -framework WebKit \
-  -framework UniformTypeIdentifiers \
-  "$SCRIPT_DIR/LuminDesktop.swift" \
-  -o "$MACOS_DIR/LuminDesktop"
+echo "[4/5] Assembling $APP_NAME from Flutter Release bundle..."
+/usr/bin/ditto "$FLUTTER_APP" "$APP_BUNDLE"
+mkdir -p "$RES_DIR"
 
-cp "$LUMIN_ROOT/target/release/lumin" "$RES_DIR/lumin"
+rm -f "$RES_DIR"/*.icns
+cp "$ICNS_PATH" "$RES_DIR/AppIcon.icns"
+rm -f "$ICNS_PATH"
+
+cp "$RUST_BIN" "$RES_DIR/lumin"
 chmod +x "$RES_DIR/lumin"
-rsync -a --exclude='.DS_Store' "$LUMIN_ROOT/ui/dist/" "$RES_DIR/ui/"
 
-cat > "$CONTENTS/Info.plist" << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>CFBundleDevelopmentRegion</key>
-  <string>zh_CN</string>
-  <key>CFBundleDisplayName</key>
-  <string>流明</string>
-  <key>CFBundleExecutable</key>
-  <string>LuminDesktop</string>
-  <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
-  <key>CFBundleIdentifier</key>
-  <string>com.tim.lumin</string>
-  <key>CFBundleInfoDictionaryVersion</key>
-  <string>6.0</string>
-  <key>CFBundleName</key>
-  <string>流明</string>
-  <key>CFBundlePackageType</key>
-  <string>APPL</string>
-  <key>CFBundleShortVersionString</key>
-  <string>0.2.0</string>
-  <key>CFBundleVersion</key>
-  <string>2</string>
-  <key>LSMinimumSystemVersion</key>
-  <string>13.0</string>
-  <key>NSHighResolutionCapable</key>
-  <true/>
-  <key>NSAppTransportSecurity</key>
-  <dict>
-    <key>NSAllowsLocalNetworking</key>
-    <true/>
-  </dict>
-</dict>
-</plist>
-EOF
+plist_set_string "CFBundleDisplayName" "流明"
+plist_set_string "CFBundleName" "流明"
+plist_set_string "CFBundleShortVersionString" "0.3.0"
+plist_set_string "CFBundleVersion" "3"
+plist_set_string "CFBundleIconFile" "AppIcon"
+/usr/libexec/PlistBuddy -c "Delete :CFBundleIconName" "$PLIST" >/dev/null 2>&1 || true
 
 echo "[5/5] Signing & installing to ~/Applications and ~/Desktop..."
-/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
+/usr/bin/codesign --force --deep --sign - "$APP_BUNDLE"
 
 mkdir -p "$HOME/Applications"
 rm -rf "$HOME/Applications/$APP_NAME"
-cp -R "$APP_BUNDLE" "$HOME/Applications/$APP_NAME"
+/usr/bin/ditto "$APP_BUNDLE" "$HOME/Applications/$APP_NAME"
 
 rm -rf "$HOME/Desktop/$APP_NAME"
-cp -R "$APP_BUNDLE" "$HOME/Desktop/$APP_NAME"
+/usr/bin/ditto "$APP_BUNDLE" "$HOME/Desktop/$APP_NAME"
 
 echo "INSTALLED: $HOME/Applications/$APP_NAME"
 echo "INSTALLED: $HOME/Desktop/$APP_NAME"

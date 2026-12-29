@@ -27,11 +27,29 @@ struct ExifInfo {
 }
 
 fn is_supported_image(ext: &str) -> bool {
-    matches!(ext, "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic")
+    matches!(
+        ext,
+        "jpg" | "jpeg" | "png" | "webp" | "gif" | "bmp" | "heic" | "heif" | "dng" | "cr2" | "nef" | "arw" | "raf"
+    )
 }
 
 fn is_supported_video(ext: &str) -> bool {
-    matches!(ext, "mp4" | "mov" | "mkv" | "webm")
+    matches!(ext, "mp4" | "mov" | "m4v" | "mkv" | "webm")
+}
+
+fn is_raw_or_heif(ext: &str) -> bool {
+    matches!(ext, "heic" | "heif" | "dng" | "cr2" | "nef" | "arw" | "raf")
+}
+
+fn should_skip_entry(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    if name.starts_with('.') {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    lower == "thumbs.db" || lower == "desktop.ini" || lower.ends_with(".xmp") || lower.ends_with(".immich")
 }
 
 pub fn sha256_file(path: &Path) -> std::io::Result<String> {
@@ -156,7 +174,104 @@ pub fn generate_thumbnail(src: &Path, dest: &Path, orientation: u32) -> Option<(
     Some((w, h))
 }
 
+#[cfg(target_os = "macos")]
+pub fn generate_macos_sips_thumb(src: &Path, dest: &Path) -> Option<(i32, i32)> {
+    if let Some(parent) = dest.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // Read-only on src; writes JPEG thumbnail strictly to dest inside lumin's data dir.
+    let status = std::process::Command::new("/usr/bin/sips")
+        .args([
+            "-s",
+            "format",
+            "jpeg",
+            "-Z",
+            "480",
+            &src.to_string_lossy(),
+            "--out",
+            &dest.to_string_lossy(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .ok()?;
+    if status.success() && dest.exists() {
+        if let Ok((w, h)) = image::image_dimensions(dest) {
+            return Some((w as i32, h as i32));
+        }
+        return Some((0, 0));
+    }
+    None
+}
+
+#[cfg(target_os = "macos")]
+pub fn generate_macos_video_thumb(src: &Path, dest: &Path) -> bool {
+    let Some(parent) = dest.parent() else {
+        return false;
+    };
+    let tmp_dir = parent.join(format!("_ql_{}", Uuid::new_v4().simple()));
+    if std::fs::create_dir_all(&tmp_dir).is_err() {
+        return false;
+    }
+    let ok = std::process::Command::new("/usr/bin/qlmanage")
+        .args([
+            "-t",
+            "-s",
+            "480",
+            "-o",
+            &tmp_dir.to_string_lossy(),
+            &src.to_string_lossy(),
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+
+    let mut wrote = false;
+    if ok {
+        if let Ok(entries) = std::fs::read_dir(&tmp_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()).map(|s| s.eq_ignore_ascii_case("png")).unwrap_or(false) {
+                    if let Ok(img) = image::open(&p) {
+                        let _ = img.save_with_format(dest, ImageFormat::Jpeg);
+                        wrote = dest.exists();
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    wrote
+}
+
+fn infer_smart_category(file_name: &str, ext: &str, file_size: i64) -> Option<String> {
+    let lower = file_name.to_lowercase();
+    if lower.contains("screenshot")
+        || lower.contains("screen_shot")
+        || lower.contains("截屏")
+        || lower.contains("截图")
+    {
+        return Some("screenshots".to_string());
+    }
+    if matches!(ext, "dng" | "cr2" | "nef" | "arw" | "raf") {
+        return Some("raw".to_string());
+    }
+    if matches!(ext, "gif" | "webp") {
+        return Some("motion".to_string());
+    }
+    if file_size >= 15_728_640 {
+        return Some("large".to_string());
+    }
+    None
+}
+
 pub fn import_single_file(path: &Path, thumbs_dir: &Path, db: &Database) -> Result<Option<Asset>, String> {
+    if should_skip_entry(path) {
+        return Ok(None);
+    }
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
@@ -192,10 +307,25 @@ pub fn import_single_file(path: &Path, thumbs_dir: &Path, db: &Database) -> Resu
         }
     };
 
-    let (width, height) = if is_img && ext != "heic" {
-        let thumb_path = thumbs_dir.join(format!("{}.jpg", id));
-        generate_thumbnail(path, &thumb_path, exif_info.orientation).unwrap_or((0, 0))
+    let thumb_path = thumbs_dir.join(format!("{}.jpg", id));
+    let (width, height) = if is_img {
+        if is_raw_or_heif(&ext) {
+            #[cfg(target_os = "macos")]
+            {
+                generate_macos_sips_thumb(path, &thumb_path).unwrap_or((0, 0))
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                (0, 0)
+            }
+        } else {
+            generate_thumbnail(path, &thumb_path, exif_info.orientation).unwrap_or((0, 0))
+        }
     } else {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = generate_macos_video_thumb(path, &thumb_path);
+        }
         (0, 0)
     };
 
@@ -208,6 +338,8 @@ pub fn import_single_file(path: &Path, thumbs_dir: &Path, db: &Database) -> Resu
         .and_then(|n| n.to_str())
         .unwrap_or("unknown")
         .to_string();
+    let file_size = meta.len() as i64;
+    let smart_category = infer_smart_category(&file_name, &ext, file_size);
 
     let asset = Asset {
         id,
@@ -220,7 +352,7 @@ pub fn import_single_file(path: &Path, thumbs_dir: &Path, db: &Database) -> Resu
             "photo".to_string()
         },
         mime_type,
-        file_size: meta.len() as i64,
+        file_size,
         width,
         height,
         duration_ms: None,
@@ -239,6 +371,9 @@ pub fn import_single_file(path: &Path, thumbs_dir: &Path, db: &Database) -> Resu
         location_name: None,
         is_favorite: false,
         is_trashed: false,
+        is_archived: false,
+        is_hidden: false,
+        smart_category,
         cloud_status: "local_only".to_string(),
         cloud_path: None,
         edit_params: None,
@@ -265,9 +400,10 @@ pub fn run_scan_blocking(
         s.added = 0;
         s.skipped = 0;
         s.errors = 0;
-        s.message = Some("正在扫描本地目录...".to_string());
+        s.message = Some("正在索引本地与 Immich 图库...".to_string());
     }
 
+    let mut files: Vec<PathBuf> = Vec::new();
     for folder in folders {
         let root = Path::new(&folder);
         if !root.exists() {
@@ -276,14 +412,17 @@ pub fn run_scan_blocking(
         for entry in WalkDir::new(root)
             .follow_links(false)
             .into_iter()
+            .filter_entry(|e| {
+                let name = e.file_name().to_str().unwrap_or("");
+                e.depth() == 0 || !name.starts_with('.')
+            })
             .filter_map(|e| e.ok())
         {
             if !entry.file_type().is_file() {
                 continue;
             }
             let path = entry.path();
-            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if fname.starts_with('.') {
+            if should_skip_entry(path) {
                 continue;
             }
             let ext = path
@@ -294,35 +433,70 @@ pub fn run_scan_blocking(
             if !is_supported_image(&ext) && !is_supported_video(&ext) {
                 continue;
             }
-
-            {
-                let mut s = status.lock().unwrap();
-                s.scanned += 1;
-            }
-
-            match import_single_file(path, &thumbs_dir, &db) {
-                Ok(Some(_)) => {
-                    let mut s = status.lock().unwrap();
-                    s.added += 1;
-                }
-                Ok(None) => {
-                    let mut s = status.lock().unwrap();
-                    s.skipped += 1;
-                }
-                Err(err) => {
-                    tracing::warn!("Failed to import {}: {}", path.display(), err);
-                    let mut s = status.lock().unwrap();
-                    s.errors += 1;
-                }
-            }
+            files.push(path.to_path_buf());
         }
     }
+
+    let total_files = files.len();
+    {
+        let mut s = status.lock().unwrap();
+        s.message = Some(format!("发现 {} 个媒体文件，正在多线程建立索引...", total_files));
+    }
+
+    // Bounded 6-worker pool for fast parallel hashing + EXIF + thumbnails
+    let worker_count = 6usize.min(total_files.max(1));
+    let queue = Mutex::new(files.into_iter());
+
+    std::thread::scope(|scope| {
+        for _ in 0..worker_count {
+            let queue_ref = &queue;
+            let thumbs_ref = &thumbs_dir;
+            let db_ref = &db;
+            let status_ref = &status;
+            scope.spawn(move || loop {
+                let next_path = {
+                    let mut q = queue_ref.lock().unwrap();
+                    q.next()
+                };
+                let Some(path) = next_path else {
+                    break;
+                };
+
+                {
+                    let mut s = status_ref.lock().unwrap();
+                    s.scanned += 1;
+                    if s.scanned % 50 == 0 || s.scanned == total_files {
+                        s.message = Some(format!(
+                            "正在索引 {}/{}（新增 {}）...",
+                            s.scanned, total_files, s.added
+                        ));
+                    }
+                }
+
+                match import_single_file(&path, thumbs_ref, db_ref) {
+                    Ok(Some(_)) => {
+                        let mut s = status_ref.lock().unwrap();
+                        s.added += 1;
+                    }
+                    Ok(None) => {
+                        let mut s = status_ref.lock().unwrap();
+                        s.skipped += 1;
+                    }
+                    Err(err) => {
+                        tracing::warn!("Failed to import {}: {}", path.display(), err);
+                        let mut s = status_ref.lock().unwrap();
+                        s.errors += 1;
+                    }
+                }
+            });
+        }
+    });
 
     let mut s = status.lock().unwrap();
     s.running = false;
     s.last_finished_at = Some(Utc::now().to_rfc3339());
     s.message = Some(format!(
-        "扫描完成：新增 {} 项，跳过 {} 项，失败 {} 项",
+        "索引完成：新增 {} 项，跳过 {} 项，失败 {} 项",
         s.added, s.skipped, s.errors
     ));
 }

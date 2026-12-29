@@ -52,21 +52,45 @@ async fn main() {
         .unwrap_or(2290);
 
     let db = Database::open(&db_path).expect("Failed to open SQLite database");
+    let scan_status = Arc::new(Mutex::new(ScanStatus::default()));
+
+    // Auto-start background scan on launch if DB is empty or Immich library dirs haven't been indexed yet.
+    let asset_count = db.count_total_assets().unwrap_or(0);
+    let settings = db.get_settings().unwrap_or_default();
+    let should_auto_scan = !settings.scan_folders.is_empty()
+        && (asset_count == 0
+            || settings
+                .scan_folders
+                .iter()
+                .any(|f| f.contains("immich/library") && !db.has_assets_under_prefix(f).unwrap_or(false)));
+
+    if should_auto_scan {
+        let folders = settings.scan_folders.clone();
+        let thumbs_clone = thumbs_dir.clone();
+        let db_clone = db.clone();
+        let status_clone = scan_status.clone();
+        tokio::task::spawn_blocking(move || {
+            scanner::run_scan_blocking(folders, thumbs_clone, db_clone, status_clone);
+        });
+    }
+
     let state = AppState {
         db,
         thumbs_dir,
         uploads_dir,
         cloud_cache_dir,
-        scan_status: Arc::new(Mutex::new(ScanStatus::default())),
+        scan_status,
     };
 
     let app = server::build_router(state, ui_dir.clone());
     let addr = format!("0.0.0.0:{}", port);
     tracing::info!(
-        "LUMIN (流明) listening on http://{} (data={}, ui={})",
+        "LUMIN (流明) v{} listening on http://{} (data={}, ui={}, auto_scan={})",
+        env!("CARGO_PKG_VERSION"),
         addr,
         data_dir.display(),
-        ui_dir.display()
+        ui_dir.display(),
+        should_auto_scan
     );
 
     let listener = tokio::net::TcpListener::bind(&addr)

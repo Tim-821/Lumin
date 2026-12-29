@@ -1,6 +1,6 @@
 use crate::models::{
-    Album, AppSettings, Asset, AssetFilterQuery, DevicePreset, EditParams, FolderSummary,
-    StorageStats,
+    Album, AppSettings, Asset, AssetFilterQuery, DevicePreset, DuplicateGroup, EditParams,
+    FolderSummary, Friend, MemoryCollection, StorageStats,
 };
 use chrono::Utc;
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension, Result as SqlResult};
@@ -72,6 +72,9 @@ impl Database {
                 location_name TEXT,
                 is_favorite INTEGER NOT NULL DEFAULT 0,
                 is_trashed INTEGER NOT NULL DEFAULT 0,
+                is_archived INTEGER NOT NULL DEFAULT 0,
+                is_hidden INTEGER NOT NULL DEFAULT 0,
+                smart_category TEXT,
                 cloud_status TEXT NOT NULL DEFAULT 'local_only',
                 cloud_path TEXT,
                 edit_params TEXT
@@ -82,6 +85,16 @@ impl Database {
             CREATE INDEX IF NOT EXISTS idx_assets_device_tag ON assets(device_tag);
             CREATE INDEX IF NOT EXISTS idx_assets_cloud_status ON assets(cloud_status);
             CREATE INDEX IF NOT EXISTS idx_assets_favorite ON assets(is_favorite);
+            CREATE INDEX IF NOT EXISTS idx_assets_file_size ON assets(file_size DESC);
+
+            CREATE TABLE IF NOT EXISTS friends (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                remark TEXT,
+                handle TEXT NOT NULL,
+                avatar_color TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
 
             CREATE TABLE IF NOT EXISTS albums (
                 id TEXT PRIMARY KEY,
@@ -114,6 +127,21 @@ impl Database {
             );
             ",
         )?;
+
+        // Idempotent column migrations for existing v0.2 databases.
+        let migrations = [
+            "ALTER TABLE assets ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE assets ADD COLUMN is_hidden INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE assets ADD COLUMN smart_category TEXT",
+        ];
+        for sql in migrations {
+            let _ = conn.execute(sql, []);
+        }
+        let _ = conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_assets_archived ON assets(is_archived);
+             CREATE INDEX IF NOT EXISTS idx_assets_hidden ON assets(is_hidden);
+             CREATE INDEX IF NOT EXISTS idx_assets_smart_category ON assets(smart_category);",
+        );
 
         let device_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM devices", [], |row| row.get(0))?;
@@ -150,7 +178,7 @@ impl Database {
     }
 
     fn row_to_asset(row: &rusqlite::Row<'_>) -> SqlResult<Asset> {
-        let edit_json: Option<String> = row.get(27)?;
+        let edit_json: Option<String> = row.get(30)?;
         let edit_params = edit_json.and_then(|s| serde_json::from_str::<EditParams>(&s).ok());
         Ok(Asset {
             id: row.get(0)?,
@@ -178,13 +206,16 @@ impl Database {
             location_name: row.get(22)?,
             is_favorite: row.get::<_, i32>(23)? != 0,
             is_trashed: row.get::<_, i32>(24)? != 0,
-            cloud_status: row.get(25)?,
-            cloud_path: row.get(26)?,
+            is_archived: row.get::<_, i32>(25).unwrap_or(0) != 0,
+            is_hidden: row.get::<_, i32>(26).unwrap_or(0) != 0,
+            smart_category: row.get(27).unwrap_or(None),
+            cloud_status: row.get(28)?,
+            cloud_path: row.get(29)?,
             edit_params,
         })
     }
 
-    const ASSET_COLS: &'static str = "a.id, a.file_path, a.file_name, a.sha256, a.media_type, a.mime_type, a.file_size, a.width, a.height, a.duration_ms, a.taken_at, a.created_at, a.camera_make, a.camera_model, a.device_tag, a.lens_model, a.iso, a.aperture, a.shutter_speed, a.focal_length, a.latitude, a.longitude, a.location_name, a.is_favorite, a.is_trashed, a.cloud_status, a.cloud_path, a.edit_params";
+    const ASSET_COLS: &'static str = "a.id, a.file_path, a.file_name, a.sha256, a.media_type, a.mime_type, a.file_size, a.width, a.height, a.duration_ms, a.taken_at, a.created_at, a.camera_make, a.camera_model, a.device_tag, a.lens_model, a.iso, a.aperture, a.shutter_speed, a.focal_length, a.latitude, a.longitude, a.location_name, a.is_favorite, a.is_trashed, a.is_archived, a.is_hidden, a.smart_category, a.cloud_status, a.cloud_path, a.edit_params";
 
     fn build_filter_sql(filter: &AssetFilterQuery) -> (String, String, Vec<SqlValue>) {
         let mut join = String::new();
@@ -203,6 +234,20 @@ impl Database {
         clauses.push("a.is_trashed = ?".to_string());
         values.push(SqlValue::Integer(if trashed { 1 } else { 0 }));
 
+        if let Some(archived) = filter.archived {
+            clauses.push("a.is_archived = ?".to_string());
+            values.push(SqlValue::Integer(if archived { 1 } else { 0 }));
+        } else if !trashed && filter.hidden != Some(true) && filter.album_id.is_none() {
+            clauses.push("a.is_archived = 0".to_string());
+        }
+
+        if let Some(hidden) = filter.hidden {
+            clauses.push("a.is_hidden = ?".to_string());
+            values.push(SqlValue::Integer(if hidden { 1 } else { 0 }));
+        } else if !trashed {
+            clauses.push("a.is_hidden = 0".to_string());
+        }
+
         if filter.favorite_only.unwrap_or(false) {
             clauses.push("a.is_favorite = 1".to_string());
         }
@@ -215,6 +260,28 @@ impl Database {
             if !mt.is_empty() && mt != "all" {
                 clauses.push("a.media_type = ?".to_string());
                 values.push(SqlValue::Text(mt.clone()));
+            }
+        }
+
+        if let Some(ref sc) = filter.smart_category {
+            if !sc.is_empty() && sc != "all" {
+                clauses.push("a.smart_category = ?".to_string());
+                values.push(SqlValue::Text(sc.clone()));
+            }
+        }
+
+        if let Some(ref fp) = filter.folder_path {
+            let trimmed = fp.trim().trim_end_matches('/');
+            if !trimmed.is_empty() {
+                clauses.push("a.file_path LIKE ?".to_string());
+                values.push(SqlValue::Text(format!("{}/%", trimmed)));
+            }
+        }
+
+        if let Some(min_bytes) = filter.min_size_bytes {
+            if min_bytes > 0 {
+                clauses.push("a.file_size >= ?".to_string());
+                values.push(SqlValue::Integer(min_bytes));
             }
         }
 
@@ -243,10 +310,18 @@ impl Database {
                 let normalized = q.trim_start_matches('#').to_lowercase();
                 if normalized == "视频" || normalized == "video" {
                     clauses.push("a.media_type = 'video'".to_string());
-                } else if normalized == "动态照片" || normalized == "live" {
+                } else if normalized == "动态照片" || normalized == "动态" || normalized == "live" {
                     clauses.push("a.media_type = 'live_photo'".to_string());
                 } else if normalized == "收藏" || normalized == "favorite" {
                     clauses.push("a.is_favorite = 1".to_string());
+                } else if normalized == "截屏" || normalized == "截图" || normalized == "screenshot" {
+                    clauses.push("(a.smart_category = 'screenshots' OR LOWER(a.file_name) LIKE '%screenshot%' OR LOWER(a.file_name) LIKE '%screen_shot%' OR LOWER(a.file_name) LIKE '%截屏%' OR LOWER(a.file_name) LIKE '%截图%')".to_string());
+                } else if normalized == "raw" || normalized == "原片" {
+                    clauses.push("(a.smart_category = 'raw' OR LOWER(a.file_name) LIKE '%.dng' OR LOWER(a.file_name) LIKE '%.cr2' OR LOWER(a.file_name) LIKE '%.cr3' OR LOWER(a.file_name) LIKE '%.nef' OR LOWER(a.file_name) LIKE '%.arw' OR LOWER(a.file_name) LIKE '%.raf')".to_string());
+                } else if normalized == "连拍" || normalized == "burst" {
+                    clauses.push("(a.smart_category = 'burst' OR LOWER(a.file_name) LIKE '%burst%' OR LOWER(a.file_name) LIKE '%连拍%')".to_string());
+                } else if normalized == "人像" || normalized == "portrait" {
+                    clauses.push("(a.smart_category = 'portrait' OR LOWER(a.file_name) LIKE '%portrait%' OR LOWER(a.file_name) LIKE '%人像%')".to_string());
                 } else {
                     let like = format!("%{}%", normalized);
                     clauses.push(
@@ -293,13 +368,15 @@ impl Database {
                 width, height, duration_ms, taken_at, created_at, camera_make, camera_model,
                 device_tag, lens_model, iso, aperture, shutter_speed, focal_length,
                 latitude, longitude, location_name, is_favorite, is_trashed,
+                is_archived, is_hidden, smart_category,
                 cloud_status, cloud_path, edit_params
             ) VALUES (
                 ?1, ?2, ?3, ?4, ?5, ?6, ?7,
                 ?8, ?9, ?10, ?11, ?12, ?13, ?14,
                 ?15, ?16, ?17, ?18, ?19, ?20,
                 ?21, ?22, ?23, ?24, ?25,
-                ?26, ?27, ?28
+                ?26, ?27, ?28,
+                ?29, ?30, ?31
             )",
             params![
                 asset.id,
@@ -327,6 +404,9 @@ impl Database {
                 asset.location_name,
                 if asset.is_favorite { 1 } else { 0 },
                 if asset.is_trashed { 1 } else { 0 },
+                if asset.is_archived { 1 } else { 0 },
+                if asset.is_hidden { 1 } else { 0 },
+                asset.smart_category,
                 asset.cloud_status,
                 asset.cloud_path,
                 edit_json,
@@ -369,11 +449,18 @@ impl Database {
         query_values.push(SqlValue::Integer(limit));
         query_values.push(SqlValue::Integer(offset));
 
+        let order_sql = match filter.sort_by.as_deref() {
+            Some("size_desc") => "a.file_size DESC, a.taken_at DESC",
+            Some("oldest") | Some("taken_at_asc") => "a.taken_at ASC, a.created_at ASC",
+            _ => "a.taken_at DESC, a.created_at DESC",
+        };
+
         let sql = format!(
-            "SELECT {} FROM assets a{}{} ORDER BY a.taken_at DESC, a.created_at DESC LIMIT ? OFFSET ?",
+            "SELECT {} FROM assets a{}{} ORDER BY {} LIMIT ? OFFSET ?",
             Self::ASSET_COLS,
             join,
-            where_sql
+            where_sql,
+            order_sql
         );
         let mut stmt = conn.prepare(&sql)?;
         let rows = stmt.query_map(rusqlite::params_from_iter(query_values.iter()), Self::row_to_asset)?;
@@ -465,6 +552,233 @@ impl Database {
             )?;
         }
         Ok(total)
+    }
+
+    pub fn batch_set_archived(&self, ids: &[String], is_archived: bool) -> SqlResult<usize> {
+        let conn = self.conn.lock().unwrap();
+        let flag = if is_archived { 1 } else { 0 };
+        let mut total = 0;
+        for id in ids {
+            total += conn.execute(
+                "UPDATE assets SET is_archived = ?1 WHERE id = ?2",
+                params![flag, id],
+            )?;
+        }
+        Ok(total)
+    }
+
+    pub fn batch_set_hidden(&self, ids: &[String], is_hidden: bool) -> SqlResult<usize> {
+        let conn = self.conn.lock().unwrap();
+        let flag = if is_hidden { 1 } else { 0 };
+        let mut total = 0;
+        for id in ids {
+            total += conn.execute(
+                "UPDATE assets SET is_hidden = ?1 WHERE id = ?2",
+                params![flag, id],
+            )?;
+        }
+        Ok(total)
+    }
+
+    pub fn batch_set_date(&self, ids: &[String], taken_at: &str) -> SqlResult<usize> {
+        let conn = self.conn.lock().unwrap();
+        let trimmed = taken_at.trim();
+        let mut total = 0;
+        for id in ids {
+            total += conn.execute(
+                "UPDATE assets SET taken_at = ?1 WHERE id = ?2",
+                params![trimmed, id],
+            )?;
+        }
+        Ok(total)
+    }
+
+    pub fn count_total_assets(&self) -> SqlResult<i64> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM assets", [], |row| row.get(0))
+    }
+
+    pub fn has_assets_under_prefix(&self, prefix: &str) -> SqlResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let pattern = format!("{}%", prefix.trim_end_matches('/'));
+        let exists: i32 = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM assets WHERE file_path LIKE ?1 LIMIT 1)",
+            params![pattern],
+            |row| row.get(0),
+        )?;
+        Ok(exists != 0)
+    }
+
+    pub fn list_trashed_ids(&self) -> SqlResult<Vec<String>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id FROM assets WHERE is_trashed = 1")?;
+        let rows = stmt.query_map([], |row| row.get(0))?;
+        let mut ids = Vec::new();
+        for r in rows {
+            ids.push(r?);
+        }
+        Ok(ids)
+    }
+
+    pub fn list_duplicates(&self) -> SqlResult<Vec<DuplicateGroup>> {
+        let conn = self.conn.lock().unwrap();
+        let mut key_stmt = conn.prepare(
+            "SELECT file_size, width, height, COUNT(*) as cnt
+             FROM assets
+             WHERE is_trashed = 0 AND file_size > 0
+             GROUP BY file_size, width, height
+             HAVING cnt > 1
+             ORDER BY file_size DESC
+             LIMIT 100",
+        )?;
+        let keys: Vec<(i64, i32, i32)> = key_stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<SqlResult<Vec<_>>>()?;
+
+        let mut groups = Vec::new();
+        let asset_sql = format!(
+            "SELECT {} FROM assets a WHERE a.is_trashed = 0 AND a.file_size = ?1 AND a.width = ?2 AND a.height = ?3 ORDER BY a.taken_at ASC",
+            Self::ASSET_COLS
+        );
+        let mut asset_stmt = conn.prepare(&asset_sql)?;
+        for (size, w, h) in keys {
+            let assets: Vec<Asset> = asset_stmt
+                .query_map(params![size, w, h], Self::row_to_asset)?
+                .collect::<SqlResult<Vec<_>>>()?;
+            if assets.len() >= 2 {
+                groups.push(DuplicateGroup {
+                    key: format!("{}_{}x{}", size, w, h),
+                    size_bytes: size,
+                    count: assets.len(),
+                    assets,
+                });
+            }
+        }
+        Ok(groups)
+    }
+
+    pub fn list_memories(&self) -> SqlResult<Vec<MemoryCollection>> {
+        let conn = self.conn.lock().unwrap();
+        let mut collections = Vec::new();
+
+        // Favorites highlight collection
+        let mut fav_stmt = conn.prepare(
+            "SELECT id FROM assets WHERE is_trashed = 0 AND is_hidden = 0 AND is_favorite = 1 ORDER BY taken_at DESC LIMIT 60",
+        )?;
+        let fav_ids: Vec<String> = fav_stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<SqlResult<Vec<_>>>()?;
+        if !fav_ids.is_empty() {
+            collections.push(MemoryCollection {
+                id: "mem_favorites".to_string(),
+                title: "高光精选".to_string(),
+                subtitle: format!("{} 项", fav_ids.len()),
+                cover_id: fav_ids[0].clone(),
+                count: fav_ids.len(),
+                asset_ids: fav_ids,
+            });
+        }
+
+        // On this month across years or top recent months
+        let mut month_stmt = conn.prepare(
+            "SELECT SUBSTR(taken_at, 1, 7) AS ym, COUNT(*) AS cnt
+             FROM assets
+             WHERE is_trashed = 0 AND is_hidden = 0 AND is_archived = 0 AND LENGTH(taken_at) >= 7
+             GROUP BY ym
+             HAVING cnt >= 3
+             ORDER BY ym DESC
+             LIMIT 12",
+        )?;
+        let months: Vec<(String, i64)> = month_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<SqlResult<Vec<_>>>()?;
+
+        let mut ids_stmt = conn.prepare(
+            "SELECT id FROM assets WHERE is_trashed = 0 AND is_hidden = 0 AND is_archived = 0 AND SUBSTR(taken_at, 1, 7) = ?1 ORDER BY taken_at DESC LIMIT 50",
+        )?;
+        for (ym, cnt) in months {
+            let ids: Vec<String> = ids_stmt
+                .query_map(params![&ym], |r| r.get(0))?
+                .collect::<SqlResult<Vec<_>>>()?;
+            if let Some(cover) = ids.first() {
+                let parts: Vec<&str> = ym.split('-').collect();
+                let title = if parts.len() == 2 {
+                    format!("{}年{}月", parts[0], parts[1].trim_start_matches('0'))
+                } else {
+                    ym.clone()
+                };
+                collections.push(MemoryCollection {
+                    id: format!("mem_{}", ym),
+                    title,
+                    subtitle: format!("{} 项", cnt),
+                    cover_id: cover.clone(),
+                    count: ids.len(),
+                    asset_ids: ids,
+                });
+            }
+        }
+        Ok(collections)
+    }
+
+    pub fn list_friends(&self) -> SqlResult<Vec<Friend>> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare(
+            "SELECT id, name, remark, handle, avatar_color, created_at FROM friends ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(Friend {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                remark: row.get(2)?,
+                handle: row.get(3)?,
+                avatar_color: row.get(4)?,
+                created_at: row.get(5)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn create_friend(
+        &self,
+        name: &str,
+        handle: &str,
+        remark: Option<&str>,
+    ) -> SqlResult<Friend> {
+        let conn = self.conn.lock().unwrap();
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now().to_rfc3339();
+        let palette = ["#5E5CE6", "#0A84FF", "#30D158", "#FF9F0A", "#FF375F", "#64D2FF"];
+        let idx = (name.bytes().fold(0usize, |a, b| a.wrapping_add(b as usize))) % palette.len();
+        let avatar_color = palette[idx].to_string();
+        let clean_remark = remark.map(|s| s.trim()).filter(|s| !s.is_empty()).map(str::to_string);
+        conn.execute(
+            "INSERT INTO friends (id, name, remark, handle, avatar_color, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, name.trim(), clean_remark, handle.trim(), avatar_color, now],
+        )?;
+        Ok(Friend {
+            id,
+            name: name.trim().to_string(),
+            remark: clean_remark,
+            handle: handle.trim().to_string(),
+            avatar_color,
+            created_at: now,
+        })
+    }
+
+    pub fn update_friend_remark(&self, id: &str, remark: Option<&str>) -> SqlResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let clean = remark.map(|s| s.trim()).filter(|s| !s.is_empty());
+        let rows = conn.execute(
+            "UPDATE friends SET remark = ?1 WHERE id = ?2",
+            params![clean, id],
+        )?;
+        Ok(rows > 0)
+    }
+
+    pub fn delete_friend(&self, id: &str) -> SqlResult<bool> {
+        let conn = self.conn.lock().unwrap();
+        let rows = conn.execute("DELETE FROM friends WHERE id = ?1", params![id])?;
+        Ok(rows > 0)
     }
 
     pub fn update_cloud_status(
@@ -730,7 +1044,32 @@ impl Database {
             |row| row.get(0),
         )?;
         let favorite_count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM assets WHERE is_trashed = 0 AND is_favorite = 1",
+            "SELECT COUNT(*) FROM assets WHERE is_trashed = 0 AND is_hidden = 0 AND is_favorite = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let archived_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM assets WHERE is_trashed = 0 AND is_archived = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let hidden_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM assets WHERE is_trashed = 0 AND is_hidden = 1",
+            [],
+            |row| row.get(0),
+        )?;
+        let video_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM assets WHERE is_trashed = 0 AND is_hidden = 0 AND media_type = 'video'",
+            [],
+            |row| row.get(0),
+        )?;
+        let duplicate_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM (
+                SELECT 1 FROM assets
+                WHERE is_trashed = 0 AND file_size > 0
+                GROUP BY file_size, width, height
+                HAVING COUNT(*) > 1
+            )",
             [],
             |row| row.get(0),
         )?;
@@ -743,6 +1082,10 @@ impl Database {
             cloud_only_count,
             trashed_count,
             favorite_count,
+            archived_count,
+            hidden_count,
+            video_count,
+            duplicate_count,
         })
     }
 }
